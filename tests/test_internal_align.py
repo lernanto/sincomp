@@ -11,7 +11,6 @@ character IDs by matching the written character forms.
 __author__ = "黄艺华 <lernanto@foxmail.com>"
 
 
-import os
 import unittest
 
 import numpy
@@ -19,23 +18,21 @@ import pandas
 
 from sincomp._internal import align, dataset
 
-
-data_dir = os.path.join(os.path.dirname(__file__), "data")
+from common import gen_long_with_characters
 
 
 class TestAlign(unittest.TestCase):
     """Test character alignment between two datasets."""
 
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUp(self):
+        super().setUp()
 
-        cls.data1 = dataset.FileDataset(
-            data_dir=os.path.join(data_dir, "custom_dataset1")
-        )
-        cls.data2 = dataset.FileDataset(
-            data_dir=os.path.join(data_dir, "custom_dataset2")
-        )
+        # the two sample tables come straight from the in-memory mock
+        # data with characters attached; the Dataset wrapper makes
+        # them iterable per dialect, which align_no_cid requires
+        frames = list(gen_long_with_characters())
+        self.data1 = dataset.Dataset(frames[0])
+        self.data2 = dataset.Dataset(frames[1])
 
     def test_align_svd(self):
         # align returns one character table per dataset and one mapping

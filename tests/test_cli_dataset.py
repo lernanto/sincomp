@@ -22,33 +22,33 @@ from sincomp import cli
 from sincomp.cli import dataset as dataset_cli
 
 
+def _stub_dataset(name: str):
+    """Build a stub standard dataset for the list command tests."""
+
+    specs = {
+        "CCR": ("CCR description", ["a", "b"]),
+        "MCPDict": ("MCPDict description", ["x", "y", "z"]),
+    }
+    description, dialect_ids = specs[name]
+    return type(
+        "_Stub",
+        (),
+        {"name": name, "description": description, "dialect_ids": dialect_ids},
+    )()
+
+
 class TestDatasetCli(unittest.TestCase):
     """Test the output formats of the dataset inspection commands."""
 
     @mock.patch(
-        "sincomp.cli.dataset.dataset_api.predefined",
-        return_value=[
-            type(
-                "_Stub",
-                (),
-                {
-                    "name": "CCR",
-                    "description": "CCR description",
-                    "dialect_ids": ["a", "b"],
-                },
-            )(),
-            type(
-                "_Stub",
-                (),
-                {
-                    "name": "MCPDict",
-                    "description": "MCPDict description",
-                    "dialect_ids": ["x", "y", "z"],
-                },
-            )(),
-        ],
+        "sincomp.cli.dataset.dataset_api.get",
+        side_effect=_stub_dataset,
     )
-    def test_agent_dataset_list_outputs_json(self, predefined):
+    @mock.patch(
+        "sincomp.cli.dataset.dataset_api.predefined",
+        return_value=["CCR", "MCPDict"],
+    )
+    def test_agent_dataset_list_outputs_json(self, predefined, get):
         output = StringIO()
         with redirect_stdout(output):
             self.assertEqual(dataset_cli.main(["list"]), 0)
@@ -70,29 +70,14 @@ class TestDatasetCli(unittest.TestCase):
         predefined.assert_called_once_with()
 
     @mock.patch(
-        "sincomp.cli.dataset.dataset_api.predefined",
-        return_value=[
-            type(
-                "_Stub",
-                (),
-                {
-                    "name": "CCR",
-                    "description": "CCR description",
-                    "dialect_ids": ["a", "b"],
-                },
-            )(),
-            type(
-                "_Stub",
-                (),
-                {
-                    "name": "MCPDict",
-                    "description": "MCPDict description",
-                    "dialect_ids": ["x", "y", "z"],
-                },
-            )(),
-        ],
+        "sincomp.cli.dataset.dataset_api.get",
+        side_effect=_stub_dataset,
     )
-    def test_human_dataset_list_outputs_table(self, predefined):
+    @mock.patch(
+        "sincomp.cli.dataset.dataset_api.predefined",
+        return_value=["CCR", "MCPDict"],
+    )
+    def test_human_dataset_list_outputs_table(self, predefined, get):
         output = StringIO()
         with redirect_stdout(output):
             self.assertEqual(cli.main(["dataset", "list"]), 0)

@@ -194,8 +194,8 @@ class TestDialectCompliance(unittest.TestCase):
 
         out = est.fit_transform(self.X)
         self.assertIsInstance(out, pandas.DataFrame)
-        self.assertEqual(list(out.index), ["beijing", "guangzhou"])
-        self.assertEqual(list(out.columns), ["r1", "r2"])
+        self.assertEqual(list(out.index), ["08533", "23C57"])
+        self.assertEqual(list(out.columns), ["r1", "r2", "r3"])
 
     def test_delegates_to_compliance(self):
         from sincomp._internal import compare
