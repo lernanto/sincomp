@@ -20,10 +20,10 @@ import pandas
 import tensorflow as tf
 
 from sincomp import nn
-import sincomp.datasets
+
+from common import make_long_with_characters
 
 
-data_dir = os.path.join(os.path.dirname(__file__), "data")
 tmp_dir = tempfile.TemporaryDirectory().name
 
 
@@ -34,16 +34,16 @@ class TestProcessor(unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
 
-        cls.data = sincomp.datasets.get(
-            os.path.join(data_dir, "custom_dataset1")
-        ).data
+        # the network trains on characters, so the char part of the
+        # samples holds the written character of each record
+        cls.data = make_long_with_characters()
 
     def setUp(self):
         super().setUp()
 
         self.processor = nn.Processor(
             [self.data["did"].drop_duplicates()],
-            [self.data["cid"].drop_duplicates()],
+            [self.data["character"].drop_duplicates()],
             [
                 self.data["initial"].drop_duplicates(),
                 self.data["final"].drop_duplicates(),
@@ -55,7 +55,7 @@ class TestProcessor(unittest.TestCase):
         # encoding returns one integer matrix per input part, with the
         # same shape as the input
         dialects = self.data[["did"]]
-        chars = self.data[["cid"]]
+        chars = self.data[["character"]]
         targets = self.data[["initial", "final", "tone"]]
         dialect_ids, char_ids, target_ids = self.processor(
             dialects, chars, targets
@@ -91,15 +91,10 @@ class TestBilinearEncoder(unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
 
-        data = sincomp.datasets.get(
-            os.path.join(data_dir, "custom_dataset1")
-        ).data
+        data = make_long_with_characters()
         cls.processor = nn.Processor(
             [data["did"].drop_duplicates()],
-            [
-                data["cid"].drop_duplicates(),
-                data["character"].drop_duplicates()
-            ],
+            [data["character"].drop_duplicates()],
             [
                 data["initial"].drop_duplicates(),
                 data["final"].drop_duplicates(),
@@ -108,7 +103,7 @@ class TestBilinearEncoder(unittest.TestCase):
         )
         dialects, chars, targets = cls.processor(
             data[["did"]],
-            data[["cid", "character"]],
+            data[["character"]],
             data[["initial", "final", "tone"]]
         )
         cls.dataset = tf.data.Dataset.from_tensor_slices((
@@ -131,7 +126,7 @@ class TestBilinearEncoder(unittest.TestCase):
         # the forward pass outputs one logit vector per target feature
         outputs = self.model(
             tf.convert_to_tensor([[1]]),
-            tf.convert_to_tensor([[1, 0]])
+            tf.convert_to_tensor([[1]])
         )
 
         self.assertEqual(len(outputs), 3)

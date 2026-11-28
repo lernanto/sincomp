@@ -21,6 +21,7 @@ from sincomp.impute import FactorizedImputer, KNeighborsImputer
 
 def make_missing_table():
     """Build a small wide table with one missing cell."""
+
     return pandas.DataFrame(
         [["b", "ei"], ["p", pandas.NA], ["b", "ɔ"]],
         columns=pandas.MultiIndex.from_tuples([

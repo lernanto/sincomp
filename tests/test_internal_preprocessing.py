@@ -9,27 +9,23 @@ and the romanization recognition and parsing.
 __author__ = "黄艺华 <lernanto@foxmail.com>"
 
 
-import os
 import unittest
 
 import numpy
 
-from sincomp._internal import dataset, preprocessing
+from sincomp._internal import preprocessing
+
+from common import make_long
 
 
-data_dir = os.path.join(os.path.dirname(__file__), "data")
+class TestPreprocessing(unittest.TestCase):
+    """Test the preprocessing functions on the feature values."""
 
+    def setUp(self):
+        super().setUp()
 
-class TestPreprocess(unittest.TestCase):
-    """Test the preprocessing functions of the pronunciation records."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-
-        cls.data = dataset.FileDataset(
-            data_dir=os.path.join(data_dir, "custom_dataset1")
-        )
+        # the sample table comes straight from the in-memory mock data
+        self.data = make_long()
 
     def test_clean_ipa(self):
         # cleaning keeps the shape of the input column
@@ -71,8 +67,8 @@ class TestPreprocess(unittest.TestCase):
         )
 
     def test_parse_str(self):
-        # parsing a syllable string splits it into initial, final and
-        # tone segments
+        # parsing a phone splits it into initial, final and tone
+        # segments
         initial, final, tone = preprocessing.parse("xu533")
         self.assertEqual(initial, "x")
         self.assertEqual(final, "u")

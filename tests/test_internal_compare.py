@@ -17,8 +17,6 @@ import pandas
 from sincomp._internal import compare
 
 
-
-
 class TestCompare(unittest.TestCase):
     """Test the rule compliance computation of the wide feature tables."""
 

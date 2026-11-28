@@ -14,153 +14,410 @@ import json
 import os
 import pandas
 import selenium.webdriver
-import tempfile
 import unittest
 import unittest.mock
 import urllib
 
 from sincomp._internal import dataset
 
+from common import (
+    gen_long, make_long, mock_cache_dir, mock_dataset_dir, patch, unpatch
+)
 
-data_dir = os.path.join(os.path.dirname(__file__), 'data')
 
+# raw response bodies of the zhongguoyuyan website returned by
+# MockChrome, trimmed down to what the tests exercise: the survey
+# information of two dialect spots, the records of both spots and the
+# standard character list covering the characters of the records
+_ZHONGGUOYUYAN_SURVEY = """\
+{"dialectObj":[{"province":"山东","provinceCode":"06",\
+"cityList":[{"_id":"06K06","province":"山东","city":"菏泽市",\
+"source":"yubao","degree":"common","filepath":\
+"山东/曹县需交文件电子版/模板表/其他/概况.xls","insertDate":"2020-06-19 20:11:\
+33"},{"_id":"06K10","province":"山东","city":"枣庄市","source":\
+"yubao","degree":"common","filepath":\
+"山东/枣庄需交文件电子版/模板表/其他/概况.xls","insertDate":"2020-06-19 20:11:\
+33"}]}]}"""
 
-def mock_urlopen(url, *args, **kwargs):
-    """
-    模拟网络请求，返回测试用数据
-    """
+_ZHONGGUOYUYAN_STANDARD = """\
+{"words":[{"cid":"0001","item":"多","memo":"","en_name":"many"},{"cid":"0002"\
+,"item":"拖","memo":"","en_name":"drag"},{"cid":"0003","item":"大","memo":"～小"\
+,"en_name":"big"},{"cid":"0004","item":"锣","memo":"","en_name":"gong"},{"cid\
+":"0005","item":"左","memo":"","en_name":"left"},{"cid":"0006","item":"歌","me\
+mo":"","en_name":"song"},{"cid":"0007","item":"个","memo":"","en_name":"one"}\
+,{"cid":"0008","item":"可","memo":"","en_name":"can"},{"cid":"0009","item":"鹅\
+","memo":"","en_name":"goose"},{"cid":"0010","item":"饿","memo":"","en_name":\
+"hungry"},{"cid":"0011","item":"河","memo":"","en_name":"river"},{"cid":"0012\
+","item":"茄","memo":"","en_name":"eggplant"},{"cid":"0013","item":"破","memo"\
+:"","en_name":"break"},{"cid":"0014","item":"婆","memo":"","en_name":"mother-\
+in-law"},{"cid":"0015","item":"磨","memo":"动","en_name":"grind"},{"cid":"0016\
+","item":"磨","memo":"名","en_name":"mill"},{"cid":"0017","item":"躲","memo":""\
+,"en_name":"hide"},{"cid":"0018","item":"螺","memo":"","en_name":"screw"},{"c\
+id":"0019","item":"坐","memo":"","en_name":"sit"},{"cid":"0020","item":"锁","m\
+emo":"","en_name":"lock"}]}"""
 
-    if isinstance(url, urllib.request.Request):
-        url = url.full_url
-
-    path = urllib.parse.urlparse(url).path
-    parts = path.split("/")
-    # GitHub archive URL: /{owner}/{repo}/archive/refs/heads/{branch}.zip,
-    # use the repository name as the archive file name
-    if len(parts) > 3 and "archive" in parts:
-        fname = parts[2] + ".zip"
-    else:
-        fname = parts[-1]
-
-    return open(os.path.join(data_dir, fname), "rb")
+_ZHONGGUOYUYAN_POINTS = {
+    "06K06": """\
+{"code":200,"status":"success","description":"OK","data":\
+{"mapLocation":{"point":{"longitude":115.50833333333334,\
+"latitude":34.8},"location":{"insertDate":null,"uploader":\
+null,"firstLevelid":"06K06","sheetName":null,"filepath":\
+"山东/曹县需交文件电子版/模板表/其他/概况.xls","province":"山东","city":"菏泽市",\
+"country":"曹县","village":"磐石街道办事处","street":"杜庄村",\
+"oldProvince":null,"oldCity":null,"oldCountry":null,\
+"oldVillage":null,"oldStreet":null,"eastlongitude":null,\
+"northlatitude":null,"population":"170.8万（2017年）","nation":\
+"少数民族有回、蒙古、藏、维吾尔、苗、彝、壮、布衣、朝鲜、满、侗、瑶、白、土家、哈尼、傣、佤、拉祜、景颇、仡佬、阿昌、塔基\
+克、独龙、水、黎、土族等26个，共40380人。（2017年）","minorityInfo":"（无）",\
+"dialectInfo":\
+"本县汉语方言大致分为三类，第一类以旧县城为中心，包括城关以东一些乡镇，如：青堌集，大集、孙老家、候集、王集、南里集、倪集\
+、邵庄、梁堤头、砖庙镇、古营集。第二类，主要包括桃源集、庄寨。第三类，包括青岗集、王庄寨、普连集、古营集。",\
+"operaInfo":"有。当地常见地方戏为：豫剧、河南坠子、四平调、两夹弦。","source":"yubao",\
+"degree":"common","area":"官话","slice":"中原官话","slices":\
+"兖菏片"}},"resourceList":[{"sounder":"老男","count":20,"type":\
+"单字","items":[{"audio":"山东/曹县需交文件电子版/录音/方言老男/单字/0001多.wav",\
+"iid":"0001","oid":"06K06mb01dz","pronunPerson":"方言老男",\
+"records":[{"finals":"uə","initial":"t","memo":"","tone":\
+"213"}],"video":"6EE668005D41EDDA9C33DC5901307461","name":\
+"多","en_name":"many","syllable":"tuə213 ","remark":"",\
+"audioPlaying":false,"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0002拖.wav","iid":"0002","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"th","memo":"","tone":"213"}],"video":\
+"DCFA463837D1454B9C33DC5901307461","name":"拖","en_name":\
+"drag","syllable":"thuə213 ","remark":"","audioPlaying":\
+false,"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0003大.wav","iid":"0003","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"a",\
+"initial":"t","memo":"","tone":"312"}],"video":\
+"E4E6CA623429C2549C33DC5901307461","name":"大","en_name":\
+"big","syllable":"ta312 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0004锣.wav","iid":"0004","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"l","memo":"","tone":"53"}],"video":\
+"DEA9BC3C106AB7879C33DC5901307461","name":"锣","en_name":\
+"gong","syllable":"luə53 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0005左.wav","iid":"0005","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"ts","memo":"","tone":"44"}],"video":\
+"FD2ACB7CE2049AF99C33DC5901307461","name":"左","en_name":\
+"left","syllable":"tsuə44 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0006歌.wav","iid":"0006","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"k","memo":"","tone":"213"}],"video":\
+"19728272B08293739C33DC5901307461","name":"歌","en_name":\
+"song","syllable":"kə213 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0007个.wav","iid":"0007","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"k","memo":"","tone":"312"}],"video":\
+"1E581F4A22A321549C33DC5901307461","name":"个","en_name":\
+"one","syllable":"kə312 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0008可.wav","iid":"0008","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"kh","memo":"","tone":"44"}],"video":\
+"1FCA89AD66F45C5E9C33DC5901307461","name":"可","en_name":\
+"can","syllable":"khə44 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0009鹅.wav","iid":"0009","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ɣ","memo":"","tone":"53"}],"video":\
+"98C30BFD25D97DD69C33DC5901307461","name":"鹅","en_name":\
+"goose","syllable":"ɣə53 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0010饿.wav","iid":"0010","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ɣ","memo":"","tone":"312"}],"video":\
+"8130B6839E9FDAFD9C33DC5901307461","name":"饿","en_name":\
+"hungry","syllable":"ɣə312 ","remark":"","audioPlaying":\
+false,"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0011河.wav","iid":"0011","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"x","memo":"","tone":"53"}],"video":\
+"A1D3CA35425828BE9C33DC5901307461","name":"河","en_name":\
+"river","syllable":"xə53 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0012茄.wav","iid":"0012","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"iə","initial":"tɕh","memo":"","tone":"53"}],"video":\
+"430C87651C5EB5329C33DC5901307461","name":"茄","en_name":\
+"eggplant","syllable":"tɕhiə53 ","remark":"","audioPlaying":\
+false,"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0013破.wav","iid":"0013","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ph","memo":"","tone":"312"}],"video":\
+"E5FAFF7E9314A98C9C33DC5901307461","name":"破","en_name":\
+"break","syllable":"phə312 ","remark":"","audioPlaying":\
+false,"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0014婆.wav","iid":"0014","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ph","memo":"","tone":"53"}],"video":\
+"C8687A6785D34ABA9C33DC5901307461","name":"婆","en_name":\
+"mother-in-law","syllable":"phə53 ","remark":"",\
+"audioPlaying":false,"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0015磨.wav","iid":"0015","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"m","memo":"","tone":"53"}],"video":\
+"D871B74DAEE61E549C33DC5901307461","name":"磨","en_name":\
+"grind","syllable":"mə53 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0016磨.wav","iid":"0016","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"m","memo":"","tone":"312"}],"video":\
+"A08B48253D3FD33A9C33DC5901307461","name":"磨","en_name":\
+"mill","syllable":"mə312 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0017躲.wav","iid":"0017","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"t","memo":"","tone":"44"}],"video":\
+"B2575DAE7E2665FB9C33DC5901307461","name":"躲","en_name":\
+"hide","syllable":"tuə44 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0018螺.wav","iid":"0018","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"l","memo":"","tone":"53"}],"video":\
+"A453261E871F02069C33DC5901307461","name":"螺","en_name":\
+"screw","syllable":"luə53 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0019坐.wav","iid":"0019","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"ts","memo":"","tone":"312"}],"video":\
+"A6089FD6B0075C649C33DC5901307461","name":"坐","en_name":\
+"sit","syllable":"tsuə312 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/曹县需交文件电子版/录音/方言老男/单字/0020锁.wav","iid":"0020","oid":\
+"06K06mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"s","memo":"","tone":"44"}],"video":\
+"D2C63EC737DAA78F9C33DC5901307461","name":"锁","en_name":\
+"lock","syllable":"suə44 ","remark":"","audioPlaying":false,\
+"selected":false}]}]}}""",
+    "06K10": """\
+{"code":200,"status":"success","description":"OK","data":\
+{"mapLocation":{"point":{"longitude":117.31430555555556,\
+"latitude":34.78513888888889},"location":{"insertDate":null,\
+"uploader":null,"firstLevelid":"06K10","sheetName":null,\
+"filepath":"山东/枣庄需交文件电子版/模板表/其他/概况.xls","province":"山东",\
+"city":"枣庄市","country":"薛城区","village":"临城街道","street":\
+"北一社区","oldProvince":null,"oldCity":null,"oldCountry":null,\
+"oldVillage":null,"oldStreet":null,"eastlongitude":null,\
+"northlatitude":null,"population":"48.52万（截至2018年底）",\
+"nation":\
+"少数民族以回族为主，回族1535人，满族37人，蒙古族99人，彝族48人，苗族41人，壮族36人，黎族35人。",\
+"minorityInfo":"（无）","dialectInfo":\
+"枣庄市薛城区方言属于中原官话兖菏片。全境方言一致性较强。","operaInfo":\
+"主要有柳琴戏，俗称拉魂腔，因常为盲人演唱，又叫瞎腔；还流行豫剧，过去曾有薛城豫剧团。另外，还有鲁南大鼓、说书等曲艺形式。\
+","source":"yubao","degree":"common","area":"中原官话区","slice":\
+"兖菏片","slices":"系属不明"}},"resourceList":[{"sounder":"老男",\
+"count":20,"type":"单字","items":[{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0001多.wav","iid":"0001","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"t","memo":"","tone":"213"}],"video":\
+"9D5BF29651F49DFA9C33DC5901307461","name":"多","en_name":\
+"many","syllable":"tuə213 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0002拖.wav","iid":"0002","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"th","memo":"","tone":"213"}],"video":\
+"F685E303F4D9EE979C33DC5901307461","name":"拖","en_name":\
+"drag","syllable":"thuə213 ","remark":"","audioPlaying":\
+false,"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0003大.wav","iid":"0003","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"a",\
+"initial":"t","memo":"","tone":"41"}],"video":\
+"7D683FF949DAD1EA9C33DC5901307461","name":"大","en_name":\
+"big","syllable":"ta41 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0004锣.wav","iid":"0004","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"l","memo":"","tone":"55"}],"video":\
+"F4DE3520F682A3299C33DC5901307461","name":"锣","en_name":\
+"gong","syllable":"luə55 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0005左.wav","iid":"0005","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"ts","memo":"又","tone":"24"},{"finals":"ə",\
+"initial":"pf","memo":"又","tone":"24"},{"finals":"yə",\
+"initial":"tɕ","memo":"又","tone":"24"}],"video":\
+"FA0CA25F76CAE7879C33DC5901307461","name":"左","en_name":\
+"left","syllable":"tsuə24 pfə24 tɕyə24 ","remark":"又 又 又",\
+"audioPlaying":false,"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0006歌.wav","iid":"0006","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"k","memo":"","tone":"213"}],"video":\
+"01E3A44FED87BBF49C33DC5901307461","name":"歌","en_name":\
+"song","syllable":"kə213 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0007个.wav","iid":"0007","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"k","memo":"","tone":"41"}],"video":\
+"6549D7891822AE219C33DC5901307461","name":"个","en_name":\
+"one","syllable":"kə41 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0008可.wav","iid":"0008","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"kh","memo":"","tone":"24"}],"video":\
+"8CC39B83DC8BD6D89C33DC5901307461","name":"可","en_name":\
+"can","syllable":"khə24 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0009鹅.wav","iid":"0009","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ɣ","memo":"","tone":"55"}],"video":\
+"6A6EB0E79C34D95F9C33DC5901307461","name":"鹅","en_name":\
+"goose","syllable":"ɣə55 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0010饿.wav","iid":"0010","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ɣ","memo":"","tone":"41"}],"video":\
+"CCA9A09089B95A1B9C33DC5901307461","name":"饿","en_name":\
+"hungry","syllable":"ɣə41 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0011河.wav","iid":"0011","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"x","memo":"","tone":"55"}],"video":\
+"5D959CE565B386DB9C33DC5901307461","name":"河","en_name":\
+"river","syllable":"xə55 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0012茄.wav","iid":"0012","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"iə","initial":"tɕh","memo":"","tone":"55"}],"video":\
+"6E4F6FA3681DDA5C9C33DC5901307461","name":"茄","en_name":\
+"eggplant","syllable":"tɕhiə55 ","remark":"","audioPlaying":\
+false,"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0013破.wav","iid":"0013","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ph","memo":"","tone":"41"}],"video":\
+"4B0B50884B9EFE1D9C33DC5901307461","name":"破","en_name":\
+"break","syllable":"phə41 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0014婆.wav","iid":"0014","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"ph","memo":"","tone":"55"}],"video":\
+"E705015EF128B1379C33DC5901307461","name":"婆","en_name":\
+"mother-in-law","syllable":"phə55 ","remark":"",\
+"audioPlaying":false,"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0015磨.wav","iid":"0015","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"m","memo":"","tone":"55"}],"video":\
+"1DEDD0F0604149859C33DC5901307461","name":"磨","en_name":\
+"grind","syllable":"mə55 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0016磨.wav","iid":"0016","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":"ə",\
+"initial":"m","memo":"","tone":"41"}],"video":\
+"615D95445D5517099C33DC5901307461","name":"磨","en_name":\
+"mill","syllable":"mə41 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0017躲.wav","iid":"0017","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"t","memo":"","tone":"24"}],"video":\
+"032E55D7F2C54E3D9C33DC5901307461","name":"躲","en_name":\
+"hide","syllable":"tuə24 ","remark":"","audioPlaying":false,\
+"selected":false},{"audio":\
+"山东/枣庄需交文件电子版/录音/方言老男/单字/0018螺.wav","iid":"0018","oid":\
+"06K10mb01dz","pronunPerson":"方言老男","records":[{"finals":\
+"uə","initial":"l","memo":"","tone":"55"}],"video":\
+"C82CCDD96A4382499C33DC5901307461","name":"螺","en_name":\
+"screw","syllable":"luə55 ","remark":"","audioPlaying":false,\
+"selected":false}]}]}}""",
+}
 
 
 class MockChrome(unittest.mock.MagicMock):
-    """
-    模拟 selenium Chrome 浏览器驱动，代替真正的浏览器和网络请求，返回测试用数据
-    """
+    """Fake selenium Chrome driver serving the hardcoded response bodies."""
 
     def get(self, url):
         self.components = urllib.parse.urlparse(url)
 
     def get_log(self, log_type):
-        if self.components.path == '/index':
+        if self.components.path == "/index":
             url = self.components \
-                ._replace(path='/api/mongo/query/latestSurveyMongo').geturl()
-        elif self.components.path.startswith('/point/'):
+                ._replace(path="/api/mongo/query/latestSurveyMongo").geturl()
+        elif self.components.path.startswith("/point/"):
             url = self.components \
-                ._replace(path='/api/mongo/resource/normal').geturl()
+                ._replace(path="/api/mongo/resource/normal").geturl()
         else:
             url = self.components.geturl()
 
         message = {
-            'method': 'Network.responseReceived',
-            'params': {
-                'requestId': '1.1',
-                'response': {
-                    'url': url
+            "method": "Network.responseReceived",
+            "params": {
+                "requestId": "1.1",
+                "response": {
+                    "url": url
                 }
             }
         }
-        return [{'message': json.dumps({'message': message})}]
+        return [{"message": json.dumps({"message": message})}]
 
     def execute_cdp_cmd(self, cmd, cmd_args):
-        fname = 'survey.json' if self.components.path == '/index' \
-            else 'standard.json' if self.components.path == '/api/api/media/standard' \
-            else self.components.path.split('/')[-1] + '.json'
+        if self.components.path == "/index":
+            body = _ZHONGGUOYUYAN_SURVEY
+        elif self.components.path == "/api/api/media/standard":
+            body = _ZHONGGUOYUYAN_STANDARD
+        else:
+            body = _ZHONGGUOYUYAN_POINTS[self.components.path.split("/")[-1]]
 
-        with open(
-            os.path.join(data_dir, 'zhongguoyuyan', fname),
-            encoding='utf-8'
-        ) as f:
-            return {'body': f.read()}
+        return {"body": body}
 
 
-def setUpModule():
+class PatchedTestCase(unittest.TestCase):
+    """Base class applying the test mocks at the test level.
+
+    The mocks live in the virtual file system and the fake network
+    access started by patch, and the fake Chrome driver replaces the
+    selenium driver. No module is reloaded: the internal dataset
+    module holds no import-time evaluation of the patched environment.
     """
-    使用模拟函数取代真正的网络请求
-    """
 
-    global urlopen_patcher
-    global chrome_patcher
-
-    urlopen_patcher = unittest.mock.patch.object(
-        urllib.request,
-        'urlopen',
-        mock_urlopen
-    )
-    chrome_patcher = unittest.mock.patch.object(
-        selenium.webdriver,
-        'Chrome',
-        MockChrome
-    )
-
-    urlopen_patcher.start()
-    chrome_patcher.start()
-
-    import importlib
-    from sincomp._internal import dataset
-    importlib.reload(dataset)
-
-
-def tearDownModule():
-    chrome_patcher.stop()
-    urlopen_patcher.stop()
-
-    import importlib
-    from sincomp._internal import dataset
-    importlib.reload(dataset)
-
-
-class TestDataset(unittest.TestCase):
     def setUp(self):
         super().setUp()
 
-        data = []
-        prefix = os.path.join(data_dir, 'custom_dataset1')
-        for fname in '08533.csv', '23C57.csv':
-            data.append(pandas.read_csv(
-                os.path.join(prefix, fname),
-                encoding='utf-8',
-                dtype=str
-            ))
-
-        self.dataset = dataset.Dataset(
-            pandas.concat(data, axis=0, ignore_index=True)
+        self.patchers = patch()
+        self.chrome_patcher = unittest.mock.patch.object(
+            selenium.webdriver,
+            "Chrome",
+            MockChrome
         )
+        self.chrome_patcher.start()
+        self.addCleanup(self.stop_mocks)
+
+    def stop_mocks(self):
+        self.chrome_patcher.stop()
+        unpatch(self.patchers)
+
+
+class TestDataset(PatchedTestCase):
+    def setUp(self):
+        super().setUp()
+
+        self.dataset = dataset.Dataset(make_long())
 
     def test_get_data(self):
-        data = self.dataset.get_data('08533')
+        data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_dialect_ids(self):
-        self.assertListEqual(self.dataset.dialect_ids, ['08533', '23C57'])
+        self.assertListEqual(self.dataset.dialect_ids, ["08533", "23C57"])
 
     def test_dialects(self):
         dialects = self.dataset.dialects
         self.assertIsInstance(dialects, pandas.DataFrame)
-        self.assertListEqual(dialects.index.tolist(), ['08533', '23C57'])
+        self.assertListEqual(dialects.index.tolist(), ["08533", "23C57"])
 
     def test_characters(self):
         chars = self.dataset.characters
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
-        self.assertIn('character', chars.columns)
+        self.assertIn("character", chars.columns)
 
     def test_data(self):
         data = self.dataset.data
@@ -168,7 +425,7 @@ class TestDataset(unittest.TestCase):
         self.assertEqual(data.shape[0], 47)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_items(self):
@@ -177,9 +434,9 @@ class TestDataset(unittest.TestCase):
             self.assertIsInstance(data, pandas.DataFrame)
             self.assertListEqual(
                 data.columns.tolist(),
-                ['did', 'character', 'cid', 'initial', 'final', 'tone']
+                ["did", "cid", "initial", "final", "tone"]
             )
-            self.assertTrue((data['did'] == did).all())
+            self.assertTrue((data["did"] == did).all())
 
             count += 1
 
@@ -191,7 +448,7 @@ class TestDataset(unittest.TestCase):
             self.assertIsInstance(r, pandas.Series)
             self.assertListEqual(
                 r.index.tolist(),
-                ['did', 'character', 'cid', 'initial', 'final', 'tone']
+                ["did", "cid", "initial", "final", "tone"]
             )
 
             count += 1
@@ -199,16 +456,16 @@ class TestDataset(unittest.TestCase):
         self.assertEqual(count, self.dataset.data.shape[0])
 
     def test_select(self):
-        other = self.dataset.select(['08533'])
+        other = self.dataset.select(["08533"])
         self.assertIsInstance(other, dataset.LinkDataset)
-        self.assertListEqual(other.dialect_ids, ['08533'])
+        self.assertListEqual(other.dialect_ids, ["08533"])
 
         data = other.data
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_sample(self):
@@ -221,7 +478,7 @@ class TestDataset(unittest.TestCase):
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_shuffle(self):
@@ -244,7 +501,7 @@ class TestDataset(unittest.TestCase):
             self.assertIsInstance(data, pandas.DataFrame)
             self.assertListEqual(
                 data.columns.tolist(),
-                ['did', 'character', 'cid', 'initial', 'final', 'tone']
+                ["did", "cid", "initial", "final", "tone"]
             )
 
             count += 1
@@ -252,27 +509,25 @@ class TestDataset(unittest.TestCase):
         self.assertEqual(count, 2)
 
     def test_getitem(self):
-        data = self.dataset['08533']
+        data = self.dataset["08533"]
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_getitem_list(self):
-        data = self.dataset[['08533']].data
+        data = self.dataset[["08533"]].data
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_add(self):
-        other = dataset.FileDataset(
-            data_dir=os.path.join(data_dir, 'custom_dataset2')
-        )
+        other = dataset.Dataset(list(gen_long())[1])
         output = self.dataset + other
 
         self.assertIsInstance(output, dataset.LinkDataset)
@@ -285,35 +540,30 @@ class TestDataset(unittest.TestCase):
         )
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
 
-class TestLinkDataset(unittest.TestCase):
+class TestLinkDataset(PatchedTestCase):
     def setUp(self):
         super().setUp()
 
-        self.dataset = \
-            dataset.FileDataset(
-                data_dir=os.path.join(data_dir, 'custom_dataset1')
-            ) \
-            + dataset.FileDataset(
-                data_dir=os.path.join(data_dir, 'custom_dataset2')
-            )
+        self.dataset = dataset.Dataset(make_long()) \
+            + dataset.Dataset(list(gen_long())[1])
 
     def test_get_data(self):
-        data = self.dataset.get_data('08533')
+        data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_dialect_ids(self):
         self.assertListEqual(
             self.dataset.dialect_ids,
-            ['08533', '23C57', '28E71', '35H18']
+            ["08533", "23C57", "28E71", "35H18"]
         )
 
     def test_dialects(self):
@@ -321,29 +571,29 @@ class TestLinkDataset(unittest.TestCase):
         self.assertIsInstance(dialects, pandas.DataFrame)
         self.assertListEqual(
             dialects.index.tolist(),
-            ['08533', '23C57', '28E71', '35H18']
+            ["08533", "23C57", "28E71", "35H18"]
         )
 
     def test_characters(self):
         chars = self.dataset.characters
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
-        self.assertIn('character', chars.columns)
+        self.assertIn("character", chars.columns)
 
     def test_select(self):
-        other = self.dataset.select(['08533', '28E71'])
+        other = self.dataset.select(["08533", "28E71"])
         self.assertIsInstance(other, dataset.LinkDataset)
-        self.assertListEqual(other.dialect_ids, ['08533', '28E71'])
+        self.assertListEqual(other.dialect_ids, ["08533", "28E71"])
 
         data = other.data
         self.assertEqual(
             data.shape[0],
-            self.dataset.get_data('08533').shape[0]
-            + self.dataset.get_data('28E71').shape[0]
+            self.dataset.get_data("08533").shape[0]
+            + self.dataset.get_data("28E71").shape[0]
         )
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_data(self):
@@ -352,7 +602,7 @@ class TestLinkDataset(unittest.TestCase):
         self.assertEqual(data.shape[0], 89)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "cid", "initial", "final", "tone"]
         )
 
     def test_iterrows(self):
@@ -361,7 +611,7 @@ class TestLinkDataset(unittest.TestCase):
             self.assertIsInstance(r, pandas.Series)
             self.assertListEqual(
                 r.index.tolist(),
-                ['did', 'character', 'cid', 'initial', 'final', 'tone']
+                ["did", "cid", "initial", "final", "tone"]
             )
 
             count += 1
@@ -369,36 +619,38 @@ class TestLinkDataset(unittest.TestCase):
         self.assertEqual(count, self.dataset.data.shape[0])
 
 
-class TestFileDataset(unittest.TestCase):
+class TestFileDataset(PatchedTestCase):
     def setUp(self):
         super().setUp()
 
+        # the mock dataset directory lives in the virtual file system
+        # mounted by the module patches
         self.dataset = dataset.FileDataset(
-            data_dir=os.path.join(data_dir, 'custom_dataset1')
+            data_dir=os.path.join(mock_dataset_dir, "custom_dataset1")
         )
 
     def test_get_data(self):
-        data = self.dataset.get_data('08533')
+        data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "character", "cid", "initial", "final", "tone"]
         )
 
     def test_dialect_ids(self):
-        self.assertListEqual(self.dataset.dialect_ids, ['08533', '23C57'])
+        self.assertListEqual(self.dataset.dialect_ids, ["08533", "23C57"])
 
     def test_dialects(self):
         dialects = self.dataset.dialects
         self.assertIsInstance(dialects, pandas.DataFrame)
-        self.assertListEqual(dialects.index.tolist(), ['08533', '23C57'])
+        self.assertListEqual(dialects.index.tolist(), ["08533", "23C57"])
 
     def test_characters(self):
         chars = self.dataset.characters
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
-        self.assertIn('character', chars.columns)
+        self.assertIn("character", chars.columns)
 
     def test_data(self):
         data = self.dataset.data
@@ -406,69 +658,61 @@ class TestFileDataset(unittest.TestCase):
         self.assertEqual(data.shape[0], 47)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'character', 'cid', 'initial', 'final', 'tone']
+            ["did", "character", "cid", "initial", "final", "tone"]
         )
 
 
-class TestCCRDataset(unittest.TestCase):
+class TestCCRDataset(PatchedTestCase):
     def setUp(self):
-        """
-        使用测试用方言信息文件代替正式的文件
-        """
-
+        # use a test dialect information file instead of the official one
         super().setUp()
 
-        self.tmp_dir = tempfile.TemporaryDirectory()
         self.dataset = dataset.CCRDataset(
-            self.tmp_dir.name,
-            dialect_file=os.path.join(data_dir, 'ccr_dialects.csv')
+            os.path.join(mock_cache_dir, "ccr"),
+            dialect_file=os.path.join(mock_dataset_dir, "ccr_dialects.csv")
         )
 
-    def tearDown(self):
-        super().tearDown()
-        self.tmp_dir.cleanup()
-
     def test_get_data(self):
-        data = self.dataset.get_data('027')
+        data = self.dataset.get_data("027")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
             [
-                'did',
-                'cid',
-                'character',
-                'initial',
-                'final',
-                'tone',
-                'tone_category',
-                'note'
+                "did",
+                "cid",
+                "character",
+                "initial",
+                "final",
+                "tone",
+                "tone_category",
+                "note"
             ]
         )
 
     def test_dialect_ids(self):
-        self.assertListEqual(self.dataset.dialect_ids, ['027', '072'])
+        self.assertListEqual(self.dataset.dialect_ids, ["027", "072"])
 
     def test_dialects(self):
         dialects = self.dataset.dialects
         self.assertIsInstance(dialects, pandas.DataFrame)
-        self.assertListEqual(dialects.index.tolist(), ['027', '072'])
+        self.assertListEqual(dialects.index.tolist(), ["027", "072"])
         self.assertListEqual(
             dialects.columns.tolist(),
             [
-                'name',
-                'province',
-                'city',
-                'county',
-                'town',
-                'village',
-                'group',
-                'subgroup',
-                'cluster',
-                'subcluster',
-                'spot',
-                'latitude',
-                'longitude'
+                "name",
+                "province",
+                "city",
+                "county",
+                "town",
+                "village",
+                "group",
+                "subgroup",
+                "cluster",
+                "subcluster",
+                "spot",
+                "latitude",
+                "longitude"
             ]
         )
 
@@ -476,7 +720,7 @@ class TestCCRDataset(unittest.TestCase):
         chars = self.dataset.characters
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
-        self.assertIn('character', chars.columns)
+        self.assertIn("character", chars.columns)
 
     def test_data(self):
         data = self.dataset.data
@@ -485,75 +729,84 @@ class TestCCRDataset(unittest.TestCase):
         self.assertListEqual(
             data.columns.tolist(),
             [
-                'did',
-                'cid',
-                'character',
-                'initial',
-                'final',
-                'tone',
-                'tone_category',
-                'note'
+                "did",
+                "cid",
+                "character",
+                "initial",
+                "final",
+                "tone",
+                "tone_category",
+                "note"
             ]
         )
 
+    def test_data_keeps_string_values(self):
+        # the cells of the in-memory xlsx fixtures are written as
+        # strings; the loader must keep them as strings instead of
+        # letting pandas infer numeric columns, which would turn
+        # values like "1" or "55" into numbers
+        data = self.dataset.data
+        for column in ("did", "cid", "character", "tone"):
+            self.assertTrue(pandas.api.types.is_string_dtype(data[column]))
+            self.assertTrue(
+                data[column].map(lambda value: isinstance(value, str)).all()
+            )
 
-class TestMCPDictDataset(unittest.TestCase):
+
+class TestMCPDictDataset(PatchedTestCase):
     def setUp(self):
         super().setUp()
 
-        self.tmp_dir = tempfile.TemporaryDirectory()
-        self.dataset = dataset.MCPDictDataset(self.tmp_dir.name)
-
-    def tearDown(self):
-        super().tearDown()
-        self.tmp_dir.cleanup()
+        self.dataset = dataset.MCPDictDataset(
+            os.path.join(mock_cache_dir, "mcpdict")
+        )
 
     def test_tone_map(self):
         tone_map = self.dataset.tone_map
         self.assertIsInstance(tone_map, pandas.DataFrame)
-        self.assertListEqual(tone_map.index.levels[0].tolist(), ['無極', '趙縣'])
-        self.assertTupleEqual(tone_map.loc['無極'].shape, (5, 2))
+        self.assertListEqual(tone_map.index.levels[0].tolist(), ["無極", "趙縣"])
+        self.assertTupleEqual(tone_map.loc["無極"].shape, (5, 2))
 
     def test_get_data(self):
-        data = self.dataset.get_data('無極')
+        data = self.dataset.get_data("無極")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
             [
-                'did',
-                'character',
-                'initial',
-                'final',
-                'tone',
-                'tone_category',
-                'note'
+                "did",
+                "character",
+                "initial",
+                "final",
+                "tone",
+                "tone_category",
+                "note"
             ]
         )
 
     def test_dialect_ids(self):
-        self.assertListEqual(self.dataset.dialect_ids, ['無極', '趙縣'])
+        self.assertListEqual(self.dataset.dialect_ids, ["無極", "趙縣"])
 
     def test_dialects(self):
         dialects = self.dataset.dialects
         self.assertIsInstance(dialects, pandas.DataFrame)
-        self.assertListEqual(dialects.index.tolist(), ['無極', '趙縣'])
+        self.assertListEqual(dialects.index.tolist(), ["無極", "趙縣"])
         self.assertListEqual(
             dialects.columns.tolist(),
             [
-                'name',
-                'province',
-                'city',
-                'county',
-                'town',
-                'village',
-                'group',
-                'subgroup',
-                'cluster',
-                'subcluster',
-                'spot',
-                'latitude',
-                'longitude'
+                "name",
+                "province",
+                "city",
+                "county",
+                "town",
+                "village",
+                "group",
+                "subgroup",
+                "cluster",
+                "subcluster",
+                "spot",
+                "latitude",
+                "longitude"
             ]
         )
 
@@ -561,7 +814,7 @@ class TestMCPDictDataset(unittest.TestCase):
         chars = self.dataset.characters
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
-        self.assertIn('character', chars.columns)
+        self.assertIn("character", chars.columns)
 
     def test_data(self):
         data = self.dataset.data
@@ -570,27 +823,24 @@ class TestMCPDictDataset(unittest.TestCase):
         self.assertListEqual(
             data.columns.tolist(),
             [
-                'did',
-                'character',
-                'initial',
-                'final',
-                'tone',
-                'tone_category',
-                'note'
+                "did",
+                "character",
+                "initial",
+                "final",
+                "tone",
+                "tone_category",
+                "note"
             ]
         )
 
 
-class TestBeidazihuiDataset(unittest.TestCase):
+class TestBeidazihuiDataset(PatchedTestCase):
     def setUp(self):
         super().setUp()
 
-        self.tmp_dir = tempfile.TemporaryDirectory()
-        self.dataset = dataset.BeidazihuiDataset(self.tmp_dir.name)
-
-    def tearDown(self):
-        super().tearDown()
-        self.tmp_dir.cleanup()
+        self.dataset = dataset.BeidazihuiDataset(
+            os.path.join(mock_cache_dir, "beidazihui")
+        )
 
     def test_get_data(self):
         data = self.dataset.get_data("Beijing")
@@ -609,7 +859,7 @@ class TestBeidazihuiDataset(unittest.TestCase):
         self.assertNotIn("E", data["character"].tolist())
 
     def test_get_data_tone_pairs(self):
-        # a "/" in VALUE marks alternate tone values of one reading,
+        # a "/" in VALUE marks alternate tone values of one phone,
         # kept as a single tone value
         data = self.dataset.get_data("Guangzhou")
         data = data[data["character"] == "麩"]
@@ -634,7 +884,7 @@ class TestBeidazihuiDataset(unittest.TestCase):
         self.assertEqual(row["tone"], "³³")
 
     def test_get_data_missing_tone(self):
-        # a reading without tone is kept with an empty tone value
+        # a phone without tone is kept with an empty tone value
         data = self.dataset.get_data("Xiamen")
         row = data[data["character"] == "冷"].iloc[0]
         self.assertEqual(row["initial"], "l")
@@ -672,7 +922,7 @@ class TestBeidazihuiDataset(unittest.TestCase):
         data = self.dataset.data
         self.assertIsInstance(data, pandas.DataFrame)
         # 5 (Beijing) + 1 (Guangzhou) + 5 (Suzhou)
-        # + 7 (Xiamen, two readings of 一)
+        # + 7 (Xiamen, two samples of 一)
         self.assertEqual(data.shape[0], 19)
         self.assertListEqual(
             data.columns.tolist(),
@@ -680,7 +930,7 @@ class TestBeidazihuiDataset(unittest.TestCase):
         )
 
 
-class TestZhongguoyuyanDownloader(unittest.TestCase):
+class TestZhongguoyuyanDownloader(PatchedTestCase):
     def setUp(self):
         super().setUp()
         self.downloader = dataset.ZhongguoyuyanDownloader(delay=None)
@@ -688,32 +938,27 @@ class TestZhongguoyuyanDownloader(unittest.TestCase):
     def test_get_survey(self):
         data = self.downloader.get_survey()
         self.assertIsInstance(data, str)
-        self.assertNotEqual(data, '')
+        self.assertNotEqual(data, "")
 
     def test_get_standard(self):
         data = self.downloader.get_standard()
         self.assertIsInstance(data, str)
-        self.assertNotEqual(data, '')
+        self.assertNotEqual(data, "")
 
     def test_get_point(self):
-        data = self.downloader.get_point('06K06')
+        data = self.downloader.get_point("06K06")
         self.assertIsInstance(data, str)
-        self.assertNotEqual(data, '')
+        self.assertNotEqual(data, "")
 
 
-class TestZhongguoyuyanDataset(unittest.TestCase):
+class TestZhongguoyuyanDataset(PatchedTestCase):
     def setUp(self):
         super().setUp()
 
-        self.tmp_dir = tempfile.TemporaryDirectory()
         self.dataset = dataset.ZhongguoyuyanDataset(
-            self.tmp_dir.name,
-            downloader_kwargs={'delay': None}
+            os.path.join(mock_cache_dir, "zhongguoyuyan"),
+            downloader_kwargs={"delay": None}
         )
-
-    def tearDown(self):
-        super().tearDown()
-        self.tmp_dir.cleanup()
 
     def test_get_dialects(self):
         dialects = self.dataset.get_dialects()
@@ -722,33 +967,33 @@ class TestZhongguoyuyanDataset(unittest.TestCase):
         self.assertListEqual(
             dialects.columns.tolist(),
             [
-                'name',
-                'province',
-                'city',
-                'county',
-                'town',
-                'village',
-                'group',
-                'subgroup',
-                'cluster',
-                'subcluster',
-                'spot',
-                'latitude',
-                'longitude'
+                "name",
+                "province",
+                "city",
+                "county",
+                "town",
+                "village",
+                "group",
+                "subgroup",
+                "cluster",
+                "subcluster",
+                "spot",
+                "latitude",
+                "longitude"
             ]
         )
 
     def test_get_data(self):
-        data = self.dataset.get_data('06K06')
+        data = self.dataset.get_data("06K06")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'cid', 'character', 'initial', 'final', 'tone', 'note']
+            ["did", "cid", "character", "initial", "final", "tone", "note"]
         )
 
     def test_dialect_ids(self):
-        self.assertLessEqual(self.dataset.dialect_ids, ['06K06', '06K10'])
+        self.assertLessEqual(self.dataset.dialect_ids, ["06K06", "06K10"])
 
     def test_dialects(self):
         dialects = self.dataset.dialects
@@ -757,19 +1002,19 @@ class TestZhongguoyuyanDataset(unittest.TestCase):
         self.assertListEqual(
             dialects.columns.tolist(),
             [
-                'name',
-                'province',
-                'city',
-                'county',
-                'town',
-                'village',
-                'group',
-                'subgroup',
-                'cluster',
-                'subcluster',
-                'spot',
-                'latitude',
-                'longitude'
+                "name",
+                "province",
+                "city",
+                "county",
+                "town",
+                "village",
+                "group",
+                "subgroup",
+                "cluster",
+                "subcluster",
+                "spot",
+                "latitude",
+                "longitude"
             ]
         )
 
@@ -777,7 +1022,7 @@ class TestZhongguoyuyanDataset(unittest.TestCase):
         chars = self.dataset.characters
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
-        self.assertIn('character', chars.columns)
+        self.assertIn("character", chars.columns)
 
     def test_data(self):
         data = self.dataset.data
@@ -785,5 +1030,5 @@ class TestZhongguoyuyanDataset(unittest.TestCase):
         self.assertEqual(data.shape[0], 40)
         self.assertListEqual(
             data.columns.tolist(),
-            ['did', 'cid', 'character', 'initial', 'final', 'tone', 'note']
+            ["did", "cid", "character", "initial", "final", "tone", "note"]
         )

@@ -5,63 +5,44 @@
 The tests verify the registry of the predefined datasets, loading a
 custom dataset from a directory or a single CSV file through ``get``,
 the random dataset generation facade ``make_dataset``, and the cache
-directory attributes derived from the ``SINCOMP_CACHE`` environment
-variable. No test requires network access.
+directories of the standard datasets derived from the
+``SINCOMP_CACHE`` environment variable. No test requires network
+access.
 """
 
 __author__ = "黄艺华 <lernanto@foxmail.com>"
 
 import os
-import tempfile
 import unittest
-import unittest.mock
 
 import sincomp.datasets
 
-
-data_dir = os.path.join(os.path.dirname(__file__), "data")
-
-
-def setUpModule():
-    """Point the cache to a temporary directory and reload the module."""
-    global env_patcher
-
-    env_patcher = unittest.mock.patch.dict(os.environ, {
-        "SINCOMP_CACHE": os.path.join(tempfile.TemporaryDirectory().name, "cache"),
-    })
-    env_patcher.start()
-
-    import importlib
-    importlib.reload(sincomp.datasets)
-
-
-def tearDownModule():
-    env_patcher.stop()
-
-    import importlib
-    importlib.reload(sincomp.datasets)
+from common import mock_dataset_dir, patch, unpatch
 
 
 class TestPredefined(unittest.TestCase):
     """Test the registry and the lookup of the predefined datasets."""
 
-    def test_predefined_lists_all_registered_datasets(self):
-        # every predefined dataset exposes a unique name
-        datasets = sincomp.datasets.predefined()
-        self.assertEqual(len(datasets), 4)
-        self.assertEqual(len({d.name for d in datasets}), 4)
+    def setUp(self):
+        super().setUp()
+
+        self.patchers = patch()
+        self.addCleanup(unpatch, self.patchers)
+
+    def test_predefined_lists_all_registered_names(self):
+        # predefined only returns the names of the standard datasets
+        # without loading them, every name is accepted by get
+        self.assertEqual(
+            sincomp.datasets.predefined(),
+            ["beidazihui", "CCR", "MCPDict", "zhongguoyuyan"],
+        )
 
     def test_get_returns_predefined_datasets_by_name(self):
-        # the lookup accepts the registered names and their aliases
-        self.assertIs(sincomp.datasets.get("CCR"), sincomp.datasets.ccr)
-        self.assertIs(sincomp.datasets.get("ccr"), sincomp.datasets.ccr)
-        self.assertIs(sincomp.datasets.get("xiaoxue"), sincomp.datasets.ccr)
-        self.assertIs(sincomp.datasets.get("MCPDict"), sincomp.datasets.mcpdict)
+        # the lookup is case-insensitive for the names that differ in
+        # case, and the standard datasets are singletons
+        self.assertIs(sincomp.datasets.get("CCR"), sincomp.datasets.get("ccr"))
         self.assertIs(
-            sincomp.datasets.get("beidazihui"), sincomp.datasets.beidazihui
-        )
-        self.assertIs(
-            sincomp.datasets.get("zhongguoyuyan"), sincomp.datasets.zhongguoyuyan
+            sincomp.datasets.get("MCPDict"), sincomp.datasets.get("mcpdict")
         )
 
     def test_get_unknown_name_returns_none(self):
@@ -73,10 +54,18 @@ class TestPredefined(unittest.TestCase):
 class TestGetCustom(unittest.TestCase):
     """Test loading custom datasets from local files and directories."""
 
+    def setUp(self):
+        super().setUp()
+
+        self.patchers = patch()
+        self.addCleanup(unpatch, self.patchers)
+
     def test_get_directory(self):
         # a directory of per-dialect CSV files loads as a file dataset
-        # whose records hold the standard pronunciation columns
-        dataset = sincomp.datasets.get(os.path.join(data_dir, "custom_dataset1"))
+        # whose samples hold the standard feature columns
+        dataset = sincomp.datasets.get(
+            os.path.join(mock_dataset_dir, "custom_dataset1")
+        )
         self.assertIsNotNone(dataset)
         self.assertListEqual(
             sorted(dataset.data.columns),
@@ -84,26 +73,29 @@ class TestGetCustom(unittest.TestCase):
         )
 
     def test_get_csv_file(self):
-        # a single CSV file loads as a dataset named after the file
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "custom.csv")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("did,cid,initial,final,tone\n")
-                f.write("d1,c1,p,a,1\n")
-                f.write("d2,c1,b,an,2\n")
-
-            dataset = sincomp.datasets.get(path)
-            self.assertEqual(dataset.name, "custom")
-            self.assertEqual(len(dataset.data), 2)
+        # a single CSV file loads as a dataset named after the file;
+        # one of the mock dataset files is reused instead of writing
+        # a dedicated fixture file
+        path = os.path.join(mock_dataset_dir, "custom_dataset1", "08533.csv")
+        dataset = sincomp.datasets.get(path)
+        self.assertEqual(dataset.name, "08533")
+        self.assertEqual(len(dataset.data), 20)
 
     def test_get_missing_path_returns_none(self):
+        # the missing path is checked inside the virtual file system
         self.assertIsNone(
-            sincomp.datasets.get(os.path.join(data_dir, "no_such_dir"))
+            sincomp.datasets.get(os.path.join(mock_dataset_dir, "no_such_dir"))
         )
 
 
 class TestMakeDataset(unittest.TestCase):
     """Test the random dataset generation facade."""
+
+    def setUp(self):
+        super().setUp()
+
+        self.patchers = patch()
+        self.addCleanup(unpatch, self.patchers)
 
     def test_make_dataset_returns_long_form_records(self):
         # the simulated dataset holds the standard long-form columns
@@ -125,19 +117,30 @@ class TestMakeDataset(unittest.TestCase):
 
 
 class TestCacheDirectories(unittest.TestCase):
-    """Test the cache directory attributes set at import time."""
+    """Test the cache directories of the standard datasets."""
 
-    def test_cache_dir_follows_environment(self):
-        # cache_dir is derived from SINCOMP_CACHE and dataset_dir sits
-        # inside it
-        self.assertEqual(
-            sincomp.datasets.dataset_dir,
-            os.path.join(sincomp.datasets.cache_dir, "datasets"),
-        )
-        self.assertEqual(
-            sincomp.datasets.cache_dir,
-            os.environ["SINCOMP_CACHE"],
-        )
+    def setUp(self):
+        super().setUp()
+
+        self.patchers = patch()
+        self.addCleanup(unpatch, self.patchers)
+
+    def test_standard_datasets_live_in_the_cache(self):
+        # the cache directories are evaluated from the environment when
+        # get creates the standard datasets on its first call, so every
+        # standard dataset is rooted under the patched cache directory
+        cache = os.environ["SINCOMP_CACHE"]
+        for name, subdir in (
+            ("beidazihui", "beidazihui"),
+            ("CCR", "ccr"),
+            ("MCPDict", "mcpdict"),
+            ("zhongguoyuyan", "zhongguoyuyan"),
+        ):
+            dataset = sincomp.datasets.get(name)
+            self.assertEqual(
+                dataset._cache_dir,
+                os.path.join(cache, "datasets", subdir),
+            )
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ def _build_classifier_data() -> pandas.DataFrame:
     dialects are (G0 x, G1 mostly y, G2 y), so their rule compliances lie
     near opposite feature axes and are separable without an intercept.
     """
+
     rows = []
     for label in ("A", "B"):
         for i in range(8):
@@ -62,6 +63,7 @@ def _build_classifier_data() -> pandas.DataFrame:
 
 def _write_rules(path: str) -> None:
     """Write a minimal two-rule JSON rule file."""
+
     rules = [
         {
             "id": "r1",
@@ -84,6 +86,7 @@ def _write_rules(path: str) -> None:
 
 def _write_annotations(path: str) -> None:
     """Write the annotated dialect samples."""
+
     annotations = pandas.DataFrame(
         [
             ("stub", f"{label}{i}", label)
@@ -99,6 +102,7 @@ def _write_annotations(path: str) -> None:
 
 def _make_stub_dataset() -> mock.Mock:
     """Build a dataset mock that filters pronunciations by dialect IDs."""
+
     data = _build_classifier_data()
     dataset = mock.Mock()
 
@@ -121,6 +125,7 @@ def _build_vector_classifier_data() -> pandas.DataFrame:
     of the dialects, exercising the empty-phone fill of the missing
     records.
     """
+
     rows = []
     for label in ("A", "B"):
         for i in range(8):
@@ -141,6 +146,7 @@ def _build_vector_classifier_data() -> pandas.DataFrame:
 
 def _make_vector_stub_dataset() -> mock.Mock:
     """Build a dataset mock over the pairwise separable data."""
+
     data = _build_vector_classifier_data()
     dataset = mock.Mock()
 
@@ -160,6 +166,7 @@ def _build_multiclass_vector_data() -> pandas.DataFrame:
     positions — 10, 5 and 15 — so the pairwise identity features of
     the three classes differ.
     """
+
     rows = []
     for label, split in (("A", 10), ("B", 5), ("C", 15)):
         for i in range(8):
@@ -175,6 +182,7 @@ def _build_multiclass_vector_data() -> pandas.DataFrame:
 
 def _make_multiclass_vector_dataset() -> mock.Mock:
     """Build a dataset mock over the 3-class pairwise separable data."""
+
     data = _build_multiclass_vector_data()
     dataset = mock.Mock()
 

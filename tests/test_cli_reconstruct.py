@@ -65,6 +65,7 @@ def _inference_output_args(directory, reconstruction_file=None):
 
 def _build_reconstruct_data() -> pandas.DataFrame:
     """Build long-form pronunciation data for two dialects."""
+
     return pandas.DataFrame(
         [
             (
@@ -83,6 +84,7 @@ def _build_reconstruct_data() -> pandas.DataFrame:
 
 def _make_reconstruct_dataset() -> mock.Mock:
     """Build a dataset mock with two dialects for reconstruction."""
+
     data = _build_reconstruct_data()
     dataset = mock.Mock()
     dataset.dialects = pandas.DataFrame(
@@ -106,6 +108,7 @@ def _make_reconstruct_dataset() -> mock.Mock:
 
 def _write_segment_annotations(path: str) -> None:
     """Write per-character segment labels as annotations."""
+
     annotations = pandas.DataFrame(
         [
             (

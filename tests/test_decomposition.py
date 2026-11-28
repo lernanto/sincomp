@@ -44,7 +44,7 @@ class TestFactorizer(unittest.TestCase):
         self.assertIs(f.fit(self.X), f)
 
         emb = f.fit_transform(self.X)
-        self.assertEqual(emb.shape, (4, 4))
+        self.assertEqual(emb.shape, (21, 4))
 
         # the components hold one embedding column per distinct feature
         # value, so the embedding matrix is (n_components, n_feature_values)
@@ -91,12 +91,15 @@ class TestFactorizer(unittest.TestCase):
             min_feature_coverage=0.5
         )
         emb = f.fit_transform(self.X)
-        self.assertEqual(emb.shape, (4, 3))
+        self.assertEqual(emb.shape, (21, 3))
 
     def test_vocabularies_and_feature_names(self):
         f = Factorizer(n_components=2, random_state=0).fit(self.X)
         self.assertEqual(len(f.vocabularies_), 6)
-        self.assertEqual(set(f.vocabularies_[0]), {"b", "p", "m"})
+        self.assertEqual(
+            set(f.vocabularies_[0]),
+            {"x", "p", "tɕh", "ph", "s", "ɕ", "f", "ʑ", "ȵ", "∅", "l", "b", "dʑ"}
+        )
         names = f.get_feature_names_out()
         self.assertEqual(names.shape[0], f.components_.shape[1])
 
@@ -113,13 +116,13 @@ class TestFactorizer(unittest.TestCase):
     def test_transform_projection(self):
         f = Factorizer(n_components=4, random_state=0).fit(self.X)
         out = f.transform(self.X)
-        self.assertEqual(out.shape, (4, 4))
+        self.assertEqual(out.shape, (21, 4))
 
         # projecting a character with an unseen feature value ignores the
         # unknown value but still uses the known ones
         X_unknown = self.X.copy()
         X_unknown.iloc[0, 0] = "z"
-        self.assertEqual(f.transform(X_unknown).shape, (4, 4))
+        self.assertEqual(f.transform(X_unknown).shape, (21, 4))
 
     def test_multi_valued_cells(self):
         # a cell with several feature values contributes a multi-hot
@@ -129,14 +132,15 @@ class TestFactorizer(unittest.TestCase):
         f = Factorizer(n_components=3, random_state=0)
         emb = f.fit_transform(X)
         self.assertIn("p", f.vocabularies_[0])
-        self.assertEqual(emb.shape, (4, 3))
+        self.assertEqual(emb.shape, (21, 3))
 
     def test_missing_values_do_not_crash(self):
-        # row 字4 misses the whole guangzhou dialect but still receives
-        # an embedding from the observed dialect
+        # character 0107 is only recorded by 23C57, so the whole 08533
+        # block is missing for it, yet it still receives an embedding
+        # from the observed dialect
         f = Factorizer(n_components=3, random_state=0)
         emb = f.fit_transform(self.X)
-        self.assertEqual(emb.shape, (4, 3))
+        self.assertEqual(emb.shape, (21, 3))
         self.assertTrue(numpy.isfinite(emb).all())
 
     def test_empty_column_raises(self):
