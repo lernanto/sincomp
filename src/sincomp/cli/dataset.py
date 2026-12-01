@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _print_list(output_format: str) -> None:
-    datasets = dataset_api.predefined()
+    datasets = [dataset_api.get(name) for name in dataset_api.predefined()]
     items = pandas.DataFrame(
         {
             "name": [d.name for d in datasets],

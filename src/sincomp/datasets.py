@@ -35,10 +35,10 @@ features from a common ancestor along a binary phylogenetic tree and
 returns the sampled records of the modern dialects, useful for
 testing and benchmarking without real data. The dataset classes are
 not exposed here: the concrete dataset classes remain internal,
-so always create datasets through :func:`get`. The module
-attributes :data:`cache_dir` and :data:`dataset_dir` locate the local
-data cache, evaluated at import time from the ``SINCOMP_CACHE``
-environment variable.
+so :func:`get` is the only way to access the standard datasets.
+The cache directory is evaluated from the ``SINCOMP_CACHE``
+environment variable when :func:`get` creates the standard dataset
+singletons on its first call.
 
 Examples
 --------
@@ -69,52 +69,26 @@ if not logger.hasHandlers():
     logger.addHandler(logging.StreamHandler())
 
 
-cache_dir = os.getenv(
-    'SINCOMP_CACHE',
-    os.path.join(
-        os.getenv(
-            'LOCALAPPDATA',
-            os.path.expanduser('~')
-        ) if sys.platform.startswith('win')
-        else os.getenv(
-            'XDG_DATA_HOME',
-            os.path.join(os.path.expanduser('~'), '.local', 'share')
-        ),
-        'sincomp'
-    )
-)
-dataset_dir = os.path.join(cache_dir, 'datasets')
+# the names of the standard datasets, in registry order
+_PREDEFINED_DATASET_NAMES = ['beidazihui', 'CCR', 'MCPDict', 'zhongguoyuyan']
 
-ccr = dataset.CCRDataset(os.path.join(dataset_dir, 'ccr'))
-mcpdict = dataset.MCPDictDataset(os.path.join(dataset_dir, 'mcpdict'))
-beidazihui = dataset.BeidazihuiDataset(os.path.join(dataset_dir, 'beidazihui'))
-zhongguoyuyan = dataset.ZhongguoyuyanDataset(
-    os.path.join(dataset_dir, 'zhongguoyuyan')
-)
-_datasets = [beidazihui, ccr, mcpdict, zhongguoyuyan]
-_dataset_mapping = {
-    'beidazihui': beidazihui,
-    'CCR': ccr,
-    'ccr': ccr,
-    'xiaoxue': ccr,
-    'MCPDict': mcpdict,
-    'mcpdict': mcpdict,
-    'zhongguoyuyan': zhongguoyuyan,
-    'yubao': zhongguoyuyan
-}
+# the standard dataset singletons are created on the first call of
+# get and stay singletons afterwards
+_dataset_mapping = None
 
 
-def predefined() -> list[dataset.Dataset]:
+def predefined() -> list[str]:
     """
-    List all predefined datasets.
+    List the names of all standard datasets.
 
     Returns
     -------
-    datasets : list of Dataset
-        List of all predefined dataset objects.
+    list of str
+        The names of the standard datasets, accepted by :func:`get`.
+        The datasets themselves are created by :func:`get` on demand.
     """
 
-    return _datasets.copy()
+    return _PREDEFINED_DATASET_NAMES.copy()
 
 
 def make_dataset(
@@ -281,7 +255,52 @@ def get(name: str) -> dataset.Dataset | None:
     Predefined names are checked before interpreting ``name`` as a
     local path. A directory is loaded as a dataset of per-dialect CSV
     files; a CSV file is loaded as a single dataset.
+
+    The predefined datasets are singletons created from the cache
+    directories on the first call, so the ``SINCOMP_CACHE``
+    environment variable takes effect at that moment. Reloading the
+    module discards the singletons and the next call creates new
+    datasets from the current environment, which are no longer
+    guaranteed to be the same objects as the ones returned before.
     """
+
+    global _dataset_mapping
+
+    if _dataset_mapping is None:
+        # evaluate the cache directories from the current environment
+        # and create the predefined dataset singletons from them
+        cache_dir = os.getenv(
+            'SINCOMP_CACHE',
+            os.path.join(
+                os.getenv(
+                    'LOCALAPPDATA',
+                    os.path.expanduser('~')
+                ) if sys.platform.startswith('win')
+                else os.getenv(
+                    'XDG_DATA_HOME',
+                    os.path.join(os.path.expanduser('~'), '.local', 'share')
+                ),
+                'sincomp'
+            )
+        )
+        dataset_dir = os.path.join(cache_dir, 'datasets')
+
+        ccr = dataset.CCRDataset(os.path.join(dataset_dir, 'ccr'))
+        mcpdict = dataset.MCPDictDataset(os.path.join(dataset_dir, 'mcpdict'))
+        beidazihui = dataset.BeidazihuiDataset(
+            os.path.join(dataset_dir, 'beidazihui')
+        )
+        zhongguoyuyan = dataset.ZhongguoyuyanDataset(
+            os.path.join(dataset_dir, 'zhongguoyuyan')
+        )
+        _dataset_mapping = {
+            'beidazihui': beidazihui,
+            'CCR': ccr,
+            'ccr': ccr,
+            'MCPDict': mcpdict,
+            'mcpdict': mcpdict,
+            'zhongguoyuyan': zhongguoyuyan
+        }
 
     try:
         return _dataset_mapping[name]
