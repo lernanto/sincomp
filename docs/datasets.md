@@ -8,9 +8,9 @@ long form and load remote data lazily when required.
 
 | Name | Description | Source | Aliases | Link |
 | --- | --- | --- | --- | --- |
-| BeidaZihui | digitized dialect data from *Hanyu Fangyin Zihui* | *Hanyu Fangyin Zihui* (漢語方音字彙) | `beidazihui` | https://github.com/lexibank/beidazihui |
-| CCR | modern dialect data from the Chinese Character Readings (CCR) | *Chinese Character Readings* (漢字古今音資料庫), *Xiaoxue* (小學堂) | `ccr` | https://xiaoxue.iis.sinica.edu.tw/ccrdata/ |
-| MCPDict | modern dialect data from *MCPDict* | *MCPDict* (漢字音典) | `mcpdict` | https://nk2028.shn.hk/yindian/ |
+| beidazihui | digitized dialect data from *Hanyu Fangyin Zihui* | *Hanyu Fangyin Zihui* (漢語方音字彙) | | https://github.com/lexibank/beidazihui |
+| CCR | modern dialect data from the Chinese Character Readings (CCR) | *Chinese Character Readings* (漢字古今音資料庫), *Xiaoxue* (小學堂) | ccr | https://xiaoxue.iis.sinica.edu.tw/ccrdata/ |
+| MCPDict | modern dialect data from *MCPDict* | *MCPDict* (漢字音典) | mcpdict | https://nk2028.shn.hk/yindian/ |
 | zhongguoyuyan | Chinese dialect data from *China Language Resources Protection Project* (中国语言资源保护工程) | *China Language Resources Protection Project Recording and Display Platform* (中国语言资源保护工程采录展示平台) | | https://zhongguoyuyan.cn/ |
 
 Look up a dataset and inspect its data:
@@ -18,8 +18,8 @@ Look up a dataset and inspect its data:
 ```python
 from sincomp.datasets import get, predefined
 
-for item in predefined():
-    print(item.name)
+for name in predefined():
+    print(name)
 
 dataset = get("CCR")
 print(dataset.dialects.head())
@@ -111,7 +111,7 @@ cache directory:
 
 | Dataset | Source resource | Cache path |
 | --- | --- | --- |
-| BeidaZihui | `raw/characters.tsv` | `datasets/beidazihui/characters.tsv` |
+| beidazihui | `raw/characters.tsv` | `datasets/beidazihui/characters.tsv` |
 | CCR | one archive per dialect group | `datasets/ccr/*.xlsx` |
 | MCPDict | `tools/tables/output/*.tsv` | `datasets/mcpdict/*.tsv` |
 | zhongguoyuyan | one backend resource per dialect | `datasets/zhongguoyuyan/*.json` |
@@ -131,7 +131,7 @@ above, and run the commands again.
 
 ## Source acknowledgements and notices
 
-### BeidaZihui
+### beidazihui
 
 The dialect data in *Hanyu Fangyin Zihui* (Peking University Department
 of Chinese Language and Literature, 1962) was digitized by the Lexibank
