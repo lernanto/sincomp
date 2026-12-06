@@ -551,6 +551,33 @@ _TONE_TO_NORMAL = {
 }
 
 
+# Common medial phones. The medial is phonologically weaker than the
+# nucleus and usually chosen from a few high vowels and approximants;
+# apical vowels (ʮ ʯ ʅ ɿ) and some lax vowels (ʏ ɪ ɨ ʉ) also serve as
+# medials in some datasets
+_MEDIAL_PHONES = "iuyɥwjʉʮʯʅɿʏɪɨ"
+
+# Medial phones other than i and u, which serve as the nucleus of the
+# two-vowel finals iu and ui
+_REST_MEDIAL_PHONES = "".join(
+    ch for ch in _MEDIAL_PHONES if ch not in "iu"
+)
+
+# Common coda phones, usually chosen from a fixed set of nasals, stops,
+# lateral approximants, approximants and high vowels; fricatives and other
+# special coda phones are less common but occur in some datasets
+_CODA_PHONES = "mnŋɲȵɳɴʔptklrɻɹiuywɥjoɔʊɤɪɣβʑzvɦʋɸɰɭɯeʏᴇəɞɵʉ"
+
+# Vowel phones serving as codas; a vowel coda is a single phone
+_VOWEL_CODA_PHONES = "iuyoɔʊɤɪɯeʏᴇəɞɵʉ"
+
+# Consonant phones serving as codas; the first phone of a compound coda
+# must be a consonant
+_CONSONANT_CODA_PHONES = "".join(
+    ch for ch in _CODA_PHONES if ch not in _VOWEL_CODA_PHONES
+)
+
+
 def clean_ipa(raw: pandas.Series, force: bool = False) -> str:
     """
     清洗方言读音 IPA
@@ -811,60 +838,82 @@ def segment(s: str, tags: list[str]) -> tuple[str | None, str | None, str | None
 
 
 class RegexParser:
-    """
-    基于正则表达式切分方言音节声母、韵母、声调
+    """Parser splitting dialect syllables or finals by a regular expression.
+
+    The pattern contains one capture group per segment, named after the
+    segment; the group names are used as the column names of the batch
+    results, and the number of capture groups determines the number of
+    the returned segments. The pattern itself may tolerate noisy original
+    strings, e.g. those containing non-IPA characters or several merged
+    syllables, by allowing the segments to be non-contiguous and the
+    match not to cover the whole original string, so that the segments
+    of one syllable are extracted as much as possible.
     """
 
     def __init__(self, pattern: str):
         """
-        Parameters:
-            pattern: 用于切分音节的正则表达式，必须包含3个组，按顺序分别表示声母、韵母、声调
+        Parameters
+        ----------
+        pattern : str
+            Regular expression with one capture group per segment,
+            optionally named after the segment.
         """
 
-        self.pattern = pattern
+        self.pattern = re.compile(pattern)
 
-    def parse(self, syllable: str) -> tuple[str | None, str | None, str | None]:
+    def parse(self, original: str) -> list[str | None]:
+        """Split a single syllable or final into segments.
+
+        Parameters
+        ----------
+        original : str
+            Original string of the syllable or final to split.
+
+        Returns
+        -------
+        list of str or None
+            The segments in the order of the capture groups; empty
+            segments are empty strings, and all segments are None if
+            the pattern does not match.
         """
-        切分单个音节
 
-        Parameters:
-            syllable: 待切分音节字符串
+        match = self.pattern.search(original)
 
-        Returns:
-            initial, final, tone: 切分出的声母、韵母、声调字符串，如果切分失败均返回 None
-        """
-
-        match = re.search(self.pattern, syllable)
-        return (None, None, None) if match is None else match.groups()
+        return list(match.groups()) if match is not None \
+            else [None] * self.pattern.groups
 
     def parse_batch(
         self,
-        syllables: numpy.ndarray[str] | pandas.Series
+        originals: numpy.ndarray[str] | pandas.Series
     ) -> numpy.ndarray[str] | pandas.DataFrame:
+        """Split a batch of syllables or finals into segments.
+
+        Parameters
+        ----------
+        originals : numpy.ndarray of str or pandas.Series
+            Original strings of the syllables or finals to split.
+
+        Returns
+        -------
+        numpy.ndarray or pandas.DataFrame
+            One row per original string and one column per segment, named
+            after the capture group names for a `pandas.Series` input;
+            segments are NaN for original strings that the pattern does
+            not match.
         """
-        切分批量音节
 
-        Parameters:
-            syllables: 待切分音节列表
+        elements = pandas.Series(originals).str.extract(self.pattern)
 
-        Returns:
-            elements: 切分结果列表，行数和 `syllables` 相同，列依次为声母、韵母、声调
-        """
-
-        elements = pandas.Series(syllables).str.extract(self.pattern)
-        if isinstance(syllables, pandas.Series):
-            elements.columns = ['initial', 'final', 'tone']
-        else:
-            elements = elements.values
-
-        return elements
+        return elements if isinstance(originals, pandas.Series) \
+            else elements.to_numpy()
 
     def __call__(
         self,
         input: str | numpy.ndarray[str] | pandas.Series
-    ) -> tuple[str, str, str] | numpy.ndarray[str] | pandas.DataFrame:
+    ) -> list[str | None] | numpy.ndarray[str] | pandas.DataFrame:
         return self.parse(input) if isinstance(input, str) \
             else self.parse_batch(input)
+
 
 class CRFParser:
     """
@@ -929,11 +978,143 @@ class CRFParser:
         return self.parse(input) if isinstance(input, str) else self.parse_batch(input)
 
 
-# 默认的音节切分函数
+# Initial and final patterns of the syllable, shared by `parse` and
+# `parse_syllable`; the tone pattern is used by `parse_syllable` only
+_initial_group = (
+    f"(?P<initial>[{''.join(_DIACRITICS)}]*[{''.join(_CONSONANTS)}]"
+    f"[{''.join(_CONSONANTS)}{''.join(_DIACRITICS)}]*|)"
+)
+_final_group = (
+    f"(?P<final>[{''.join(_DIACRITICS)}]*[{''.join(_LETTERS)}]"
+    f"[{''.join(_LETTERS | _DIACRITICS | _SUPRASEGMENTALS)}]*|)"
+)
+_tone_group = f"(?P<tone>[{''.join(_TONES)}]*)"
+
+# Non-IPA noise that may precede the first segment of a syllable or
+# final, e.g. punctuation, skipped greedily so that the first segment,
+# e.g. the initial, is not swallowed
+_leading_junk = f"[^{''.join(_IPA)}]*"
+
+# Noise that may occur between two segments of a syllable or final, e.g.
+# punctuation, skipped greedily so that the following segment, e.g. the
+# nucleus, is not matched empty at a noise position; IPA characters are
+# never skipped, for they may be segments of the syllable, and tone
+# characters are never skipped, for they mark the boundary of adjacent
+# syllables merged into one string
+_junk = f"[^{''.join(_IPA)}]*"
+
+# Trailing content of a final: when the coda is consonantal, i.e. the
+# preceding character is a consonant, the rest of the string, e.g. an
+# adjacent final merged into the same string, is ignored; otherwise only
+# non-IPA noise may follow the segments, so that a wrong segmentation
+# leaving IPA characters behind does not win
+_final_tail = f"(?:(?<=[{''.join(_CONSONANTS)}]).*|{_junk})"
+
+# Trailing content of a syllable: when the tone is present, i.e. the
+# preceding character is a tone character, the rest of the string, e.g.
+# an adjacent syllable merged into the same string, is ignored;
+# otherwise only non-IPA noise may follow the segments, so that a wrong
+# segmentation leaving IPA characters behind does not win
+_syllable_tail = f"(?:(?<=[{''.join(_TONES)}]).*|{_junk})"
+
+# Trailing content of a toneless syllable: when the coda is consonantal,
+# i.e. the preceding character is a consonant not followed by a vowel, so
+# that the consonant is not the initial of a syllable whose final follows,
+# the rest of the string, e.g. an adjacent syllable merged into the same
+# string, is ignored; otherwise only non-IPA noise may follow the
+# segments, so that neither an empty final nor a vowel coda swallows the
+# content behind, e.g. the tone digits of a syllable with its tone
+# attached
+_toneless_tail = (
+    f"(?:(?<=[{''.join(_CONSONANTS)}])(?![{''.join(_VOWELS)}]).*|{_junk})"
+)
+
+_diacritics = "".join(_DIACRITICS)
+_suprasegmentals = "".join(_SUPRASEGMENTALS)
+
+# IPA characters other than tones, i.e. the characters the segments are
+# made of
+_phones = "".join(_LETTERS | _DIACRITICS | _SUPRASEGMENTALS)
+
+# A vowel segment: one vowel with attached diacritics and length marks
+_vowel_segment = f"[{''.join(_VOWELS)}][{_diacritics}{_suprasegmentals}]*"
+
+# A consonant segment: one consonant with attached diacritics and length
+# marks; a consonant nucleus is not necessarily marked as syllabic
+_consonant_segment = \
+    f"[{''.join(_CONSONANTS)}][{_diacritics}{_suprasegmentals}]*"
+
+# Medial, nucleus and coda patterns of the final, shared by `parse_final`
+# and `parse_syllable`
+_medial_group = (
+    f"(?P<medial>(?:j[{_diacritics}]*[yi]|i[{_diacritics}]*u)"
+    f"[{_diacritics}]*(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])"
+    f"|i[{_diacritics}]*(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])"
+    f"(?![^{''.join(_IPA)}]*u[^{_phones}]*\\Z)"
+    f"|u[{_diacritics}]*(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])"
+    f"(?![^{''.join(_IPA)}]*i[^{_phones}]*\\Z)"
+    f"|[{_REST_MEDIAL_PHONES}][{_diacritics}]*"
+    f"(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])|)"
+)
+_nucleus_group = \
+    f"(?P<nucleus>{_vowel_segment}(?:{_vowel_segment})??|{_consonant_segment}|)"
+_coda_group = (
+    f"(?P<coda>[{_CONSONANT_CODA_PHONES}][{_diacritics}]*[ʔptk]"
+    f"[{_diacritics}]*|[{_CODA_PHONES}][{_diacritics}]*|)"
+)
+
+# Parser splitting a toneless syllable into an initial and a final; tone
+# characters are never skipped, so a syllable attached with its tone or a
+# pure tone string does not match
 parse = RegexParser(
-    f'([{"".join(_DIACRITICS)}]*[{"".join(_CONSONANTS)}][{"".join(_CONSONANTS)}{"".join(_DIACRITICS)}]*|)'
-    f'([{"".join(_DIACRITICS)}]*[{"".join(_LETTERS)}][{"".join(_LETTERS | _DIACRITICS | _SUPRASEGMENTALS)}]*)'
-    f'([{"".join(_TONES)}]*)'
+    f"\\A{_leading_junk}{_initial_group}{_junk}{_final_group}{_toneless_tail}\\Z"
+)
+
+# Parser splitting a final into a medial, a nucleus and a coda
+# - the medial is usually one phone taken from the common medial phones,
+#   with attached diacritics; CCR and some other datasets record the
+#   semivowel j within the final, in which case the medial is the two
+#   phones jy/ji; the less common double medial iu is used as a fallback
+#   when a single-phone medial cannot split the final; a vowel (the
+#   nucleus) must follow the medial, with only non-IPA noise in between,
+#   so that the medial is neither swallowed by a consonant nor satisfied
+#   by a distant vowel, e.g. of an adjacent final merged into the same
+#   string; the medials i and u yield when the final is exactly the other
+#   vowel, i.e. the two-vowel finals iu and ui are split into the first
+#   vowel as the nucleus and the second one as the vowel coda
+# - the nucleus is usually non-empty, one or two vowels (the second vowel
+#   is matched lazily to yield to the coda), rarely a consonant; diacritics
+#   and length marks attach to phones and never stand alone
+# - the coda is one or two phones; a vowel coda is a single phone, while a
+#   compound coda is the rare combination of a consonant and a stop
+#   (including the glottal stop), with attached diacritics
+parse_final = RegexParser(
+    f"\\A{_leading_junk}{_medial_group}{_junk}{_nucleus_group}{_junk}"
+    f"{_coda_group}{_final_tail}\\Z"
+)
+
+# Parser splitting a syllable into an initial, a medial, a nucleus, a coda
+# and a tone, combining the initial and tone patterns of `parse` with the
+# medial, nucleus and coda patterns of `parse_final`; noisy syllables,
+# e.g. those containing non-IPA characters or several merged syllables,
+# may still be split as much as possible by the noise tolerance of the
+# pattern itself
+parse_syllable = RegexParser(
+    f"\\A{_leading_junk}{_initial_group}{_junk}{_medial_group}{_junk}"
+    f"{_nucleus_group}{_junk}{_coda_group}{_junk}"
+    f"{_tone_group}{_syllable_tail}\\Z"
+)
+
+# Parser splitting a toneless syllable into an initial, a medial, a
+# nucleus and a coda, e.g. a reading string whose trailing digits mark
+# tone categories rather than tone values, e.g. the readings of the
+# MCPDict dataset; the string before the tone category digits should be
+# extracted before parsing. The trailing content is handled like that of
+# `parse_final`: when the coda is consonantal, the rest of the string,
+# e.g. an adjacent syllable merged into the same string, is ignored
+parse_syllable_without_tone = RegexParser(
+    f"\\A{_leading_junk}{_initial_group}{_junk}{_medial_group}{_junk}"
+    f"{_nucleus_group}{_junk}{_coda_group}{_final_tail}\\Z"
 )
 
 
