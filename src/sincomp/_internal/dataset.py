@@ -1359,14 +1359,9 @@ class MCPDictDataset(Dataset):
             preprocessing.clean_ipa(seg.iloc[:, 0], force=True)
         ).iloc[:, :2]
 
-        if did == '郎溪':
-            # 该方言数据直接标注调值而非调号，特殊处理
-            data['tone'] = seg.iloc[:, 1]
-            data['tone_category'] = pandas.NA
-        else:
-            # 汉字音典的原始读音标注的是调号，根据方言详情映射成调值和调类
-            data[['tone', 'tone_category']] = \
-                self.tone_map.loc[did].reindex(seg.iloc[:, 1]).values
+        # 汉字音典的原始读音标注的是调号，根据方言详情映射成调值和调类
+        data[['tone', 'tone_category']] = \
+            self.tone_map.loc[did].reindex(seg.iloc[:, 1]).values
 
         # 删除声韵调均为空的记录
         data.dropna(
