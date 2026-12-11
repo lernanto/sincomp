@@ -28,7 +28,10 @@ from sincomp._internal.simulation import (
 )
 
 
-COLUMNS = ["did", "cid", "character", "initial", "final", "tone"]
+COLUMNS = [
+    "did", "cid", "character", "initial",
+    "medial", "nucleus", "coda", "tone",
+]
 TREE_COLUMNS = [
     "did", "parent", "left", "right",
     "changed_feature", "source", "target",
@@ -713,9 +716,11 @@ class GenDatasetTest(unittest.TestCase):
         self.assertTrue(data["cid"].str.fullmatch(r"c\d+").all())
         self.assertTrue((data["cid"] == data["character"]).all())
         # phones auto-encode as i1 ... / f1 ... / t1 ... since the
-        # initial, final and tone values are real phones
+        # initial, final and tone values are real phones; the simulated
+        # finals f1 ... f20 are parsed with their index suffix absorbed,
+        # keeping only the consonant as the nucleus
         self.assertTrue(data["initial"].str.fullmatch(r"i\d+").all())
-        self.assertTrue(data["final"].str.fullmatch(r"f\d+").all())
+        self.assertTrue(data["nucleus"].eq("f").all())
         self.assertTrue(data["tone"].str.fullmatch(r"t\d+").all())
 
     def test_explicit_names(self):
@@ -732,7 +737,7 @@ class GenDatasetTest(unittest.TestCase):
         self.assertLessEqual(set(data["character"]), set(characters))
         self.assertTrue(data["cid"].str.fullmatch(r"c\d+").all())
         self.assertTrue(set(data["initial"]) <= {"p", "pʰ", "b"})
-        self.assertTrue(set(data["final"]) <= {"a", "o", "ə"})
+        self.assertTrue(set(data["nucleus"]) <= {"a", "o", "ə"})
         self.assertTrue(set(data["tone"]) <= {"1", "2", "3", "4"})
 
     def test_count_disagreement_raises(self):
@@ -820,7 +825,7 @@ class GenDatasetTest(unittest.TestCase):
         data = dataset._data
         self.assertLessEqual(set(data["character"]), set(characters))
         self.assertTrue(set(data["initial"]) <= {"p", "b", "m", "t", "d"})
-        self.assertTrue(set(data["final"]) <= {"a", "o", "i", "u", "e"})
+        self.assertTrue(set(data["nucleus"]) <= {"a", "o", "i", "u", "e"})
         self.assertTrue(set(data["tone"]) <= {"1", "2", "3", "4", "5"})
 
     def test_validation(self):
