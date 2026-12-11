@@ -67,41 +67,9 @@ class TestPreprocessing(unittest.TestCase):
             )
         )
 
-    def test_parse_str(self):
-        # parsing a toneless phone splits it into initial and final
-        # segments
-        initial, final = preprocessing.parse("xu")
-        self.assertEqual(initial, "x")
-        self.assertEqual(final, "u")
-
-    def test_parse_str_noise(self):
-        # noisy syllables are still split, the pattern allowing the
-        # segments to be non-contiguous
-        segments = preprocessing.parse("x!u")
-        self.assertListEqual(segments, ["x", "u"])
-
-        segments = preprocessing.parse("!xu")
-        self.assertListEqual(segments, ["x", "u"])
-
-    def test_parse_str_tone(self):
-        # strings containing tone value digits do not match, for tone
-        # characters are never skipped by the pattern
-        segments = preprocessing.parse("xu533")
-        self.assertListEqual(segments, [None, None])
-
-        segments = preprocessing.parse("53")
-        self.assertListEqual(segments, [None, None])
-
-    def test_parse_array(self):
-        segments = preprocessing.parse(["xu", "pu"])
-        self.assertIsInstance(segments, numpy.ndarray)
-        self.assertListEqual(
-            segments.tolist(),
-            [
-                ["x", "u"],
-                ["p", "u"]
-            ]
-        )
+    def test_parse_alias(self):
+        # parse is an alias of parse_syllable
+        self.assertIs(preprocessing.parse, preprocessing.parse_syllable)
 
     def test_parse_syllable_str(self):
         # parsing a syllable splits it into initial, medial, nucleus, coda
