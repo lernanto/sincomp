@@ -978,17 +978,11 @@ class CRFParser:
         return self.parse(input) if isinstance(input, str) else self.parse_batch(input)
 
 
-# Initial and final patterns of the syllable, shared by `parse` and
-# `parse_syllable`; the tone pattern is used by `parse_syllable` only
+# Patterns of the syllable segments, used by `parse_syllable`
 _initial_group = (
     f"(?P<initial>[{''.join(_DIACRITICS)}]*[{''.join(_CONSONANTS)}]"
     f"[{''.join(_CONSONANTS)}{''.join(_DIACRITICS)}]*|)"
 )
-_final_group = (
-    f"(?P<final>[{''.join(_DIACRITICS)}]*[{''.join(_LETTERS)}]"
-    f"[{''.join(_LETTERS | _DIACRITICS | _SUPRASEGMENTALS)}]*|)"
-)
-_tone_group = f"(?P<tone>[{''.join(_TONES)}]*)"
 
 # Non-IPA noise that may precede the first segment of a syllable or
 # final, e.g. punctuation, skipped greedily so that the first segment,
@@ -1016,18 +1010,6 @@ _final_tail = f"(?:(?<=[{''.join(_CONSONANTS)}]).*|{_junk})"
 # otherwise only non-IPA noise may follow the segments, so that a wrong
 # segmentation leaving IPA characters behind does not win
 _syllable_tail = f"(?:(?<=[{''.join(_TONES)}]).*|{_junk})"
-
-# Trailing content of a toneless syllable: when the coda is consonantal,
-# i.e. the preceding character is a consonant not followed by a vowel, so
-# that the consonant is not the initial of a syllable whose final follows,
-# the rest of the string, e.g. an adjacent syllable merged into the same
-# string, is ignored; otherwise only non-IPA noise may follow the
-# segments, so that neither an empty final nor a vowel coda swallows the
-# content behind, e.g. the tone digits of a syllable with its tone
-# attached
-_toneless_tail = (
-    f"(?:(?<=[{''.join(_CONSONANTS)}])(?![{''.join(_VOWELS)}]).*|{_junk})"
-)
 
 _diacritics = "".join(_DIACRITICS)
 _suprasegmentals = "".join(_SUPRASEGMENTALS)
@@ -1063,12 +1045,7 @@ _coda_group = (
     f"[{_diacritics}]*|[{_CODA_PHONES}][{_diacritics}]*|)"
 )
 
-# Parser splitting a toneless syllable into an initial and a final; tone
-# characters are never skipped, so a syllable attached with its tone or a
-# pure tone string does not match
-parse = RegexParser(
-    f"\\A{_leading_junk}{_initial_group}{_junk}{_final_group}{_toneless_tail}\\Z"
-)
+_tone_group = f"(?P<tone>[{''.join(_TONES)}]*)"
 
 # Parser splitting a final into a medial, a nucleus and a coda
 # - the medial is usually one phone taken from the common medial phones,
@@ -1094,8 +1071,8 @@ parse_final = RegexParser(
 )
 
 # Parser splitting a syllable into an initial, a medial, a nucleus, a coda
-# and a tone, combining the initial and tone patterns of `parse` with the
-# medial, nucleus and coda patterns of `parse_final`; noisy syllables,
+# and a tone, combining the initial and tone patterns with the medial,
+# nucleus and coda patterns of `parse_final`; noisy syllables,
 # e.g. those containing non-IPA characters or several merged syllables,
 # may still be split as much as possible by the noise tolerance of the
 # pattern itself
@@ -1104,6 +1081,9 @@ parse_syllable = RegexParser(
     f"{_nucleus_group}{_junk}{_coda_group}{_junk}"
     f"{_tone_group}{_syllable_tail}\\Z"
 )
+
+# Alias of `parse_syllable`
+parse = parse_syllable
 
 # Parser splitting a toneless syllable into an initial, a medial, a
 # nucleus and a coda, e.g. a reading string whose trailing digits mark
