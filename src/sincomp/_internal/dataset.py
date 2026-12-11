@@ -135,6 +135,130 @@ def download_and_extract(
     logger.info("done.")
 
 
+# view columns of the pronunciation data, mapped to the feature value
+# columns they are joined from
+_VIEW_COLUMNS = {
+    "final": ("medial", "nucleus", "coda"),
+    "pronunciation": ("initial", "medial", "nucleus", "coda", "tone"),
+}
+
+# canonical order of the feature value columns of the pronunciation
+# data
+_FEATURE_COLUMNS = (
+    "initial", "medial", "nucleus", "coda", "tone", "final",
+    "pronunciation",
+)
+
+
+def _reorder_features(data: pandas.DataFrame) -> pandas.DataFrame:
+    """
+    Reorder the feature value columns of a pronunciation data table
+    into the canonical order.
+
+    The feature value columns held by the table are arranged
+    consecutively in the canonical order defined by
+    ``_FEATURE_COLUMNS``, placed at the position of the first of them;
+    the other columns keep their relative order before and after the
+    block.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Table of pronunciation data.
+
+    Returns
+    -------
+    output : pandas.DataFrame
+        The table with the feature value columns reordered.
+    """
+
+    order = list(data.columns)
+    features = [name for name in _FEATURE_COLUMNS if name in order]
+    if not features:
+        return data
+
+    position = min(order.index(name) for name in features)
+    others = [name for name in order if name not in features]
+    before = [name for name in others if order.index(name) < position]
+    after = [name for name in others if name not in before]
+
+    return data[before + features + after]
+
+
+def _normalize_features(data: pandas.DataFrame) -> pandas.DataFrame:
+    """
+    Normalize the feature value columns of a pronunciation data table.
+
+    Datasets may provide the feature values with different granularity:
+    whole syllables in a ``pronunciation`` column, finals in a
+    ``final`` column, or separate ``initial``, ``medial``, ``nucleus``
+    and ``coda`` columns. The columns are probed by name, and a final
+    or pronunciation column is split into the feature value columns it
+    covers, so that the table holds all of them in the canonical
+    order. Both columns may be present: the final column is split
+    first, so that the segments split from it take precedence over
+    those split from the pronunciation column.
+
+    The original columns are always kept: a split column only fills
+    the feature value columns missing from the table, and a table
+    already holding some of them keeps its own values, which may
+    conflict with the values split from the final or pronunciation
+    column, with a warning.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Table of pronunciation data holding the feature value columns.
+
+    Returns
+    -------
+    output : pandas.DataFrame
+        The table with the feature value columns covered by a final or
+        pronunciation column filled in and reordered into the canonical
+        order.
+    """
+
+    # the final column is split first, so that the feature value
+    # columns split from it take precedence over those split from the
+    # pronunciation column
+    for source in ("final", "pronunciation"):
+        if source not in data:
+            continue
+
+        covered = _VIEW_COLUMNS[source]
+        parser = (
+            preprocessing.parse_final if source == "final"
+            else preprocessing.parse_syllable
+        )
+
+        if set(covered) <= set(data.columns):
+            logger.warning(
+                "the data already holds a %s column besides the %s "
+                "columns, which may conflict with them; both are kept "
+                "as is",
+                source, ", ".join(covered)
+            )
+            continue
+
+        segments = parser(data[source])
+        position = data.columns.get_loc(source)
+        offset = 0
+        for name in segments.columns:
+            if name in data:
+                logger.warning(
+                    "the data already holds a %s column besides the %s "
+                    "column, which may conflict with it; both are kept "
+                    "as is",
+                    name, source
+                )
+                continue
+
+            data.insert(position + offset, name, segments[name])
+            offset += 1
+
+    return _reorder_features(data)
+
+
 class Dataset:
     """
     数据集基类
@@ -153,25 +277,46 @@ class Dataset:
             description: 数据集描述
         """
 
-        self._data = None if data is None else pandas.DataFrame(data)
+        if data is not None:
+            # feature values may be provided at different granularity,
+            # as whole syllables, finals or segments; the feature value
+            # columns covered by a final or pronunciation column are
+            # filled in by column names
+            self._data = _normalize_features(pandas.DataFrame(data))
+
+            # records without any valid feature value are dropped with
+            # a warning
+            features = [
+                name for name in
+                ("initial", "medial", "nucleus", "coda", "tone")
+                if name in self._data.columns
+            ]
+            if features:
+                no_value = self._data[features].isna().all(axis=1)
+                if no_value.any():
+                    for _, sample in self._data[no_value].iterrows():
+                        fields = [
+                            f"{name}={sample[name]}"
+                            for name in ("did", "cid", "character")
+                            if name in self._data.columns
+                        ]
+                        logger.warning(
+                            "dropped record without any valid "
+                            "feature value: %s",
+                            ", ".join(fields)
+                        )
+
+                    self._data = self._data[~no_value]
+
+        else:
+            self._data = None
+
+        # per-dialect columns seeded from the raw data, extended with
+        # the joined view columns on demand
+        self._view = {}
+
         self.name = str(name)
         self.description = description
-
-    def get_data(self, did: str) -> pandas.DataFrame:
-        """
-        返回指定的方言读音数据
-
-        Parameters:
-            did: 指定方言 ID
-
-        Returns:
-            data: 方言读音信息表，每行为一条记录
-        """
-
-        if self._data is None:
-            raise KeyError(did)
-
-        return self._data[self._data['did'] == did]
 
     @functools.cached_property
     def dialect_ids(self) -> list[str]:
@@ -199,44 +344,200 @@ class Dataset:
     @functools.cached_property
     def characters(self) -> pandas.DataFrame:
         """
-        返回数据集的字信息
+        Return the character information of the dataset.
 
-        Returns:
-            characters: 字信息表，每行为一个字，以字 ID 为索引
+        Returns
+        -------
+        characters : pandas.DataFrame
+            Table of the characters, one row per character, indexed by
+            character ID and sorted by it. A dataset without character
+            IDs encodes the characters by their order of appearance
+            instead, and one without written forms holds missing
+            characters.
         """
 
-        data = self.data
-        if 'cid' in data:
-            return data.reindex(['cid', 'character'], axis=1) \
-                .groupby('cid', sort=True, dropna=True).first()
-        else:
-            # 没有字 ID，按出现顺序编码
-            return data[['character']].dropna() \
+        try:
+            return self[["cid", "character"]] \
+                .groupby("cid", sort=True, dropna=True).first()
+        except KeyError:
+            pass
+
+        try:
+            # no written forms; one row per character ID holds the
+            # missing characters
+            return self[["cid"]].groupby("cid", sort=True, dropna=True) \
+                .first().assign(character=pandas.NA)
+        except KeyError:
+            pass
+
+        try:
+            # no character IDs, encode the characters by their order
+            # of appearance
+            return self[["character"]].dropna() \
                 .drop_duplicates(ignore_index=True)
+        except KeyError:
+            pass
+
+        # neither character IDs nor written forms are available
+        return pandas.DataFrame({"character": []})
+
+    def _get_raw_data(self, did: str) -> pandas.DataFrame:
+        """
+        Return the raw pronunciation data of a dialect.
+
+        Parameters
+        ----------
+        did : str
+            ID of the dialect whose data to return.
+
+        Returns
+        -------
+        data : pandas.DataFrame
+            Table of the dialect pronunciation data, holding only the
+            real feature value columns.
+        """
+
+        if self._data is None:
+            raise KeyError(did)
+
+        return self._data[self._data['did'] == did]
+
+    def _get_view(
+        self, did: str, col: str | list[str]
+    ) -> pandas.Series | pandas.DataFrame:
+        """
+        Return columns of a dialect, both the real feature value
+        columns and the view final and pronunciation columns.
+
+        The columns of each dialect are held by a per-dialect table in
+        ``self._view``, seeded from the raw data of the dialect. A view
+        column missing from the table is joined from the feature value
+        columns it covers on demand and added to the table, so that
+        later accesses reuse it.
+
+        Parameters
+        ----------
+        did : str
+            ID of the dialect whose columns to return.
+        col : str or list of str
+            Name of the column to return, or names of the columns to
+            return as a table.
+
+        Returns
+        -------
+        column : pandas.Series or pandas.DataFrame
+            The requested column as a Series for a single column name,
+            or the requested columns as a table in order for a list of
+            column names.
+
+        Raises
+        ------
+        KeyError
+            If a requested column is neither held by the per-dialect
+            table nor a view column joined from the feature value
+            columns it covers.
+        """
+
+        columns = [col] if isinstance(col, str) else list(col)
+        view = self._view.setdefault(
+            did,
+            self._get_raw_data(did).copy(deep=False)
+        )
+
+        selected = {}
+        for name in columns:
+            if name in view:
+                selected[name] = view[name]
+
+            elif name in _VIEW_COLUMNS:
+                # the placeholder of zero segments, when set, joins as
+                # an empty string instead of literally
+                empty = getattr(self, "_empty", None)
+                covered = [
+                    view[part].mask(view[part] == empty, "")
+                    if empty is not None else view[part]
+                    for part in _VIEW_COLUMNS[name]
+                ]
+                view[name] = covered[0].str.cat(covered[1:]).rename(name)
+                selected[name] = view[name]
+
+            else:
+                raise KeyError(name) from None
+
+        if isinstance(col, str):
+            return selected[col]
+
+        return pandas.DataFrame(selected)
+
+    def get_data(self, did: str) -> pandas.DataFrame:
+        """
+        Return the pronunciation data of a dialect.
+
+        The view final and pronunciation columns missing from the raw
+        data of the dialect are joined from the feature value columns
+        they cover. The feature value columns are ordered canonically.
+
+        Parameters
+        ----------
+        did : str
+            ID of the dialect whose data to return.
+
+        Returns
+        -------
+        data : pandas.DataFrame
+            Table of the dialect pronunciation data, with the real
+            feature value columns followed by the view final and
+            pronunciation columns in the canonical order.
+
+        Raises
+        ------
+        KeyError
+            If a feature value column is neither held by the raw data
+            of the dialect nor computable from the columns it holds.
+        """
+
+        # requesting all the feature value columns computes the view
+        # columns missing from the raw data of the dialect and caches
+        # them in the per-dialect table
+        self._get_view(did, list(_FEATURE_COLUMNS))
+        data = self._view[did].copy()
+
+        return _reorder_features(data)
 
     @property
     def data(self) -> pandas.DataFrame:
         """
-        返回所有方言读音数据
+        Return the pronunciation data of all dialects.
 
-        Returns:
-            data: 合并所有方言数据的长表
+        Returns
+        -------
+        data : pandas.DataFrame
+            The long-form table merging the data of all dialects, with
+            the real feature value columns followed by the view final
+            and pronunciation columns.
 
-        当 _data 非空时直接返回，否则依次获取所有方言点的数据，拼接成一张长表返回
+        Notes
+        -----
+        The data of each dialect is fetched by :meth:`get_data`, in
+        which the view columns are joined per dialect on demand and
+        cached. Since joining is relatively expensive and the table of
+        all dialects may be large, access individual columns through
+        :meth:`__getitem__` whenever possible.
         """
 
-        if self._data is None:
-            try:
-                data = pandas.concat(self, axis=0, ignore_index=True)
-            except ValueError:
-                data = pandas.DataFrame(
-                    columns=['did', 'cid', 'initial', 'final', 'tone']
-                )
-
-        else:
-            data = self._data
-
-        return data
+        try:
+            return pandas.concat(
+                [self.get_data(did) for did in self.dialect_ids],
+                ignore_index=True
+            )
+        except ValueError:
+            # no dialect data, return an empty table with all columns
+            return pandas.DataFrame(
+                columns=[
+                    "did", "cid", "initial", "medial", "nucleus",
+                    "coda", "tone", *_VIEW_COLUMNS
+                ]
+            )
 
     def items(self):
         """
@@ -248,16 +549,12 @@ class Dataset:
 
     def iterrows(self):
         """
-        依次访问每各方言点的每条记录
+        Iterate over the records of each dialect, one row at a time.
         """
 
-        if self._data is None:
-            for data in self:
-                for r in data.iterrows():
-                    yield r
-
-        else:
-            yield from self._data.iterrows()
+        for data in self:
+            for r in data.iterrows():
+                yield r
 
     def select(self, dids: list[str] | None = None):
         """
@@ -324,8 +621,60 @@ class Dataset:
     def __iter__(self):
         return (data for _, data in self.items())
 
-    def __getitem__(self, key):
-        return self.select(key) if isinstance(key, list) else self.get_data(key)
+    def __getitem__(
+        self,
+        key: str | list[str]
+    ) -> pandas.Series | pandas.DataFrame:
+        """
+        Access a column or several columns of the pronunciation data.
+
+        Both the real feature value columns and the view ``final`` and
+        ``pronunciation`` columns can be accessed this way, and only
+        the requested columns are accessed. The columns of each dialect
+        are fetched through :meth:`_get_view`, which takes the real
+        columns from the raw data of the dialect and joins the view
+        columns on demand, and the per-dialect columns are concatenated
+        into the result. An empty dataset without any dialect holds no
+        data to derive the columns from, accesses of the held columns
+        return empty results while unknown names still raise a
+        ``KeyError``.
+
+        Parameters
+        ----------
+        key : str or list of str
+            Name of the column to access, or a list of column names to
+            access several columns at once.
+
+        Returns
+        -------
+        column : pandas.Series or pandas.DataFrame
+            The selected column for a single column name, or the
+            selected columns as a table for a list of column names.
+
+        Raises
+        ------
+        KeyError
+            If any of the column names neither exists in the data nor
+            can be joined from the columns held by it.
+
+        Notes
+        -----
+        The pronunciation data of a single dialect is accessed through
+        :meth:`get_data`, and dialect selection is done through
+        :meth:`select`.
+        """
+
+        columns = [key] if isinstance(key, str) else list(key)
+
+        if not self.dialect_ids:
+            return pandas.DataFrame(
+                columns=["did", "cid", "character", *_FEATURE_COLUMNS]
+            )[key]
+
+        tables = [self._get_view(did, columns) for did in self.dialect_ids]
+        output = pandas.concat(tables, ignore_index=True)
+
+        return output[key] if isinstance(key, str) else output
 
     def __getattr__(self, name):
         if not name.startswith('_') and hasattr(pandas.DataFrame, name):
@@ -390,8 +739,18 @@ class LinkDataset(Dataset):
         super().__init__(name=name)
         self._bases = pandas.Series(bases, index=dialect_ids)
 
-    def get_data(self, did) -> pandas.DataFrame:
+    def _get_raw_data(self, did) -> pandas.DataFrame:
+        return self._bases[did]._get_raw_data(did)
+
+    def get_data(self, did: str) -> pandas.DataFrame:
+        # delegate to the base dataset, reusing its cached view table
         return self._bases[did].get_data(did)
+
+    def _get_view(
+        self, did: str, col: str | list[str]
+    ) -> pandas.Series | pandas.DataFrame:
+        # delegate to the base dataset, reusing its cached view columns
+        return self._bases[did]._get_view(did, col)
 
     @property
     def dialect_ids(self) -> list[str]:
@@ -504,19 +863,54 @@ class FileDataset(Dataset):
         self._dialect_file = dialect_file
         self._character_file = character_file
 
-    @functools.cache
-    def get_data(self, did: str) -> pandas.DataFrame:
+    def _get_raw_data(self, did: str) -> pandas.DataFrame:
         """
-        加载指定方言点的数据
+        Load the pronunciation data of a dialect.
 
-        Parameters:
-            did: 要加载的方言 ID
+        Parameters
+        ----------
+        did : str
+            ID of the dialect to load.
 
-        Returns:
-            data: 方言读音数据表
+        Returns
+        -------
+        data : pandas.DataFrame
+            Table of the dialect pronunciation data.
+
+        Notes
+        -----
+        The feature value columns covered by a ``final`` or
+        ``pronunciation`` column of the data files are filled in by
+        column names, and the columns are reordered into the canonical
+        order; the recorded columns themselves are kept, and data files
+        already holding the covered columns keep their own values, with
+        a warning about the possible conflict.
         """
 
-        return pandas.read_csv(self._file_map[did], dtype=str, encoding='utf-8')
+        data = pandas.read_csv(self._file_map[did], dtype=str, encoding='utf-8')
+        data = _normalize_features(data)
+
+        # records without any valid feature value are dropped, each
+        # dropped record is reported with the dialect ID and the
+        # character ID and name when available
+        no_value = data[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ].isna().all(axis=1)
+        if no_value.any():
+            for _, sample in data[no_value].iterrows():
+                fields = [f"did={did}"]
+                for name in ("cid", "character"):
+                    if name in data:
+                        fields.append(f"{name}={sample[name]}")
+
+                logger.warning(
+                    "dropped record without any valid feature value: %s",
+                    ", ".join(fields)
+                )
+
+            data = data[~no_value]
+
+        return data
 
     @property
     def dialect_ids(self) -> list[str]:
@@ -668,8 +1062,7 @@ class BeidazihuiDataset(Dataset):
 
         return dialects
 
-    @functools.cache
-    def get_data(self, did: str) -> pandas.DataFrame:
+    def _get_raw_data(self, did: str) -> pandas.DataFrame:
         """
         Load pronunciation data of a dialect.
 
@@ -716,31 +1109,53 @@ class BeidazihuiDataset(Dataset):
         data["initial"] = preprocessing.clean_ipa(data["initial"], force=True)
         data["final"] = preprocessing.clean_ipa(data["final"], force=True)
 
+        # the medial, nucleus and coda columns are split from the
+        # final column, which itself is kept
+        segments = preprocessing.parse_final(data["final"])
+        data[["medial", "nucleus", "coda"]] = segments
+
         data.replace("", pandas.NA, inplace=True)
-
-        # drop records where initial, final and tone are all empty
-        data.dropna(
-            how="all",
-            subset=["initial", "final", "tone"],
-            inplace=True
-        )
-
-        # replace empty initials and finals with the placeholder as
-        # requested, e.g. zero initials; empty tones are readings without
-        # a tone value and are kept as missing
-        if self._empty is not None:
-            data[["initial", "final"]] = data[["initial", "final"]].fillna(
-                self._empty
-            )
-
         data = data.rename(columns={"CHARACTER": "character"})
+
+        # records without any valid feature value are dropped, each
+        # dropped record is reported with the dialect ID and the
+        # character ID and name when available
+        no_value = data[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ].isna().all(axis=1)
+        if no_value.any():
+            for _, sample in data[no_value].iterrows():
+                fields = [f"did={did}"]
+                for name in ("cid", "character"):
+                    if name in data:
+                        fields.append(f"{name}={sample[name]}")
+
+                logger.warning(
+                    "dropped record without any valid feature value: %s",
+                    ", ".join(fields)
+                )
+
+            data = data[~no_value]
+
+        # replace empty initials and final segments with the placeholder
+        # as requested, e.g. zero initials; empty tones are readings
+        # without a tone value and are kept as missing
+        if self._empty is not None:
+            data[["initial", "medial", "nucleus", "coda"]] = \
+                data[["initial", "medial", "nucleus", "coda"]].fillna(
+                    self._empty
+                )
+
         data["did"] = did
         return data[[
             "did",
             "character",
             "initial",
-            "final",
-            "tone"
+            "medial",
+            "nucleus",
+            "coda",
+            "tone",
+            "final"
         ]]
 
     @property
@@ -923,8 +1338,7 @@ class CCRDataset(Dataset):
 
         logger.info('done.')
 
-    @functools.cache
-    def get_data(self, did: str) -> pandas.DataFrame:
+    def _get_raw_data(self, did: str) -> pandas.DataFrame:
         """
         加载方言字音数据
 
@@ -995,20 +1409,46 @@ class CCRDataset(Dataset):
         data['tone_category'] = data['tone_category'].str.split('.').str[0] \
             .str.replace(r'[^上中下變陰陽平去入輕聲]', '', regex=True)
 
-        # 删除声韵调均为空的记录
         data.replace('', pandas.NA, inplace=True)
-        data.dropna(how='all', subset=['initial', 'final', 'tone'], inplace=True)
+
+        # the medial, nucleus and coda columns are split from the
+        # final column, which itself is kept
+        segments = preprocessing.parse_final(data["final"])
+        data[["medial", "nucleus", "coda"]] = segments
+
+        # records without any valid feature value are dropped, each
+        # dropped record is reported with the dialect ID and the
+        # character ID and name when available
+        no_value = data[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ].isna().all(axis=1)
+        if no_value.any():
+            for _, sample in data[no_value].iterrows():
+                fields = [f"did={did}"]
+                for name in ("cid", "character"):
+                    if name in data:
+                        fields.append(f"{name}={sample[name]}")
+
+                logger.warning(
+                    "dropped record without any valid feature value: %s",
+                    ", ".join(fields)
+                )
+
+            data = data[~no_value]
 
         data['did'] = did
         return data[[
-            'did',
-            'cid',
-            'character',
-            'initial',
-            'final',
-            'tone',
-            'tone_category',
-            'note'
+            "did",
+            "cid",
+            "character",
+            "initial",
+            "medial",
+            "nucleus",
+            "coda",
+            "tone",
+            "final",
+            "tone_category",
+            "note"
         ]]
 
     @property
@@ -1312,8 +1752,7 @@ class MCPDictDataset(Dataset):
 
         return dialects
 
-    @functools.cache
-    def get_data(self, did: str) -> pandas.DataFrame:
+    def _get_raw_data(self, did: str) -> pandas.DataFrame:
         """
         加载方言读音数据
 
@@ -1353,40 +1792,72 @@ class MCPDictDataset(Dataset):
         })
         data.replace('', pandas.NA, inplace=True)
 
-        # 把原始读音切分成声母、韵母、声调
+        # the raw readings are split into the initial and the segments;
+        # the trailing digits are tone categories rather than tone values
         seg = data.pop('ipa').str.extract(r'([^0-9]*)([0-9][0-9a-z]*)?')
-        data[['initial', 'final']] = preprocessing.parse(
-            preprocessing.clean_ipa(seg.iloc[:, 0], force=True)
-        ).iloc[:, :2]
+        syllable = preprocessing.clean_ipa(seg.iloc[:, 0], force=True)
+        segments = preprocessing.parse_syllable_without_tone(syllable)
+        data[["initial", "medial", "nucleus", "coda"]] = segments
 
-        # 汉字音典的原始读音标注的是调号，根据方言详情映射成调值和调类
+        # the raw readings of the MCPDict annotate tone categories, which
+        # are mapped to tone values and categories by the dialect info
         data[['tone', 'tone_category']] = \
             self.tone_map.loc[did].reindex(seg.iloc[:, 1]).values
 
-        # 删除声韵调均为空的记录
-        data.dropna(
-            how='all',
-            subset=['initial', 'final', 'tone'],
-            inplace=True
+        # the pronunciation column covers whole syllables, composed of
+        # the syllable and the tone value mapped from its category
+        data["pronunciation"] = syllable.fillna("") \
+            + data["tone"].fillna("")
+        data["pronunciation"] = data["pronunciation"].replace(
+            "", pandas.NA
         )
+
+        # records without any valid feature value are dropped, each
+        # dropped record is reported with the dialect ID and the
+        # character ID and name when available
+        no_value = data[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ].isna().all(axis=1)
+        if no_value.any():
+            for _, sample in data[no_value].iterrows():
+                fields = [f"did={did}"]
+                for name in ("cid", "character"):
+                    if name in data:
+                        fields.append(f"{name}={sample[name]}")
+
+                logger.warning(
+                    "dropped record without any valid feature value: %s",
+                    ", ".join(fields)
+                )
+
+            data = data[~no_value]
 
         # 根据需要替换空值
         if self._empty is not None:
             data.replace(
-                {'initial': '', 'final': '', 'tone': ''},
+                {
+                    "initial": "",
+                    "medial": "",
+                    "nucleus": "",
+                    "coda": "",
+                    "tone": ""
+                },
                 self._empty,
                 inplace=True
             )
 
         data['did'] = did
         return data[[
-            'did',
-            'character',
-            'initial',
-            'final',
-            'tone',
-            'tone_category',
-            'note'
+            "did",
+            "character",
+            "initial",
+            "medial",
+            "nucleus",
+            "coda",
+            "tone",
+            "pronunciation",
+            "tone_category",
+            "note"
         ]]
 
     @property
@@ -2007,8 +2478,7 @@ class ZhongguoyuyanDataset(Dataset):
 
         return dialects
 
-    @functools.cache
-    def get_data(self, did: str) -> pandas.DataFrame:
+    def _get_raw_data(self, did: str) -> pandas.DataFrame:
         """
         加载方言字音数据
 
@@ -2065,24 +2535,45 @@ class ZhongguoyuyanDataset(Dataset):
             })
         )
         data['tone'] = preprocessing.clean_tone(data['tone'])
-
-        # 删除声韵调均为空的记录
         data.replace('', pandas.NA, inplace=True)
-        data.dropna(
-            how='all',
-            subset=['initial', 'final', 'tone'],
-            inplace=True
-        )
+
+        # the medial, nucleus and coda columns are split from the
+        # final column, which itself is kept
+        segments = preprocessing.parse_final(data["final"])
+        data[["medial", "nucleus", "coda"]] = segments
+
+        # records without any valid feature value are dropped, each
+        # dropped record is reported with the dialect ID and the
+        # character ID and name when available
+        no_value = data[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ].isna().all(axis=1)
+        if no_value.any():
+            for _, sample in data[no_value].iterrows():
+                fields = [f"did={did}"]
+                for name in ("cid", "character"):
+                    if name in data:
+                        fields.append(f"{name}={sample[name]}")
+
+                logger.warning(
+                    "dropped record without any valid feature value: %s",
+                    ", ".join(fields)
+                )
+
+            data = data[~no_value]
 
         data['did'] = did
         return data[[
-            'did',
-            'cid',
-            'character',
-            'initial',
-            'final',
-            'tone',
-            'note'
+            "did",
+            "cid",
+            "character",
+            "initial",
+            "medial",
+            "nucleus",
+            "coda",
+            "tone",
+            "final",
+            "note"
         ]]
 
     @functools.cached_property

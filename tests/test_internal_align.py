@@ -28,11 +28,16 @@ class TestAlign(unittest.TestCase):
         super().setUp()
 
         # the two sample tables come straight from the in-memory mock
-        # data with characters attached; the Dataset wrapper makes
-        # them iterable per dialect, which align_no_cid requires
+        # data with characters attached; the Dataset wrapper makes them
+        # iterable per dialect, which align_no_cid requires, and the raw
+        # long tables hold the real final column, unlike the wrapped
+        # datasets whose data only holds the real feature columns
         frames = list(gen_long_with_characters())
         self.data1 = dataset.Dataset(frames[0])
         self.data2 = dataset.Dataset(frames[1])
+        self.tables2 = [
+            data for _, data in frames[1].groupby("did", sort=False)
+        ]
 
     def test_align_svd(self):
         # align returns one character table per dataset and one mapping
@@ -63,7 +68,7 @@ class TestAlign(unittest.TestCase):
             self.data1,
             chars1,
             None,
-            self.data2,
+            self.tables2,
             encoder="svd"
         )
         self.assertEqual(len(result), 1)
@@ -85,7 +90,7 @@ class TestAlign(unittest.TestCase):
             self.data1,
             chars1,
             None,
-            self.data2,
+            self.tables2,
             encoder="fm"
         )
         self.assertEqual(len(result), 1)

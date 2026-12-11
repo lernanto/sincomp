@@ -67,9 +67,22 @@ class TestGetCustom(unittest.TestCase):
             os.path.join(mock_dataset_dir, "custom_dataset1")
         )
         self.assertIsNotNone(dataset)
+        # the recorded final column is kept and the pronunciation
+        # column is joined from the feature value columns
         self.assertListEqual(
             sorted(dataset.data.columns),
-            ["character", "cid", "did", "final", "initial", "tone"],
+            [
+                "character",
+                "cid",
+                "coda",
+                "did",
+                "final",
+                "initial",
+                "medial",
+                "nucleus",
+                "pronunciation",
+                "tone",
+            ],
         )
 
     def test_get_csv_file(self):
@@ -105,7 +118,18 @@ class TestMakeDataset(unittest.TestCase):
         )
         self.assertListEqual(
             sorted(dataset.data.columns),
-            ["character", "cid", "did", "final", "initial", "tone"],
+            [
+                "character",
+                "cid",
+                "coda",
+                "did",
+                "final",
+                "initial",
+                "medial",
+                "nucleus",
+                "pronunciation",
+                "tone",
+            ],
         )
         self.assertGreater(len(dataset.data), 0)
 

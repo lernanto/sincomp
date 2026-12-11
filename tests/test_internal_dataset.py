@@ -397,12 +397,24 @@ class TestDataset(PatchedTestCase):
         self.dataset = dataset.Dataset(make_long())
 
     def test_get_data(self):
+        # the data of a dialect holds the real feature value columns
+        # followed by the view final and pronunciation columns
         data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_dialect_ids(self):
@@ -423,9 +435,21 @@ class TestDataset(PatchedTestCase):
         data = self.dataset.data
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 47)
+        # the data table contains the real feature value columns followed
+        # by the view final and pronunciation columns
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_items(self):
@@ -434,7 +458,17 @@ class TestDataset(PatchedTestCase):
             self.assertIsInstance(data, pandas.DataFrame)
             self.assertListEqual(
                 data.columns.tolist(),
-                ["did", "cid", "initial", "final", "tone"]
+                [
+                    "did",
+                    "cid",
+                    "initial",
+                    "medial",
+                    "nucleus",
+                    "coda",
+                    "tone",
+                    "final",
+                    "pronunciation"
+                ]
             )
             self.assertTrue((data["did"] == did).all())
 
@@ -448,7 +482,17 @@ class TestDataset(PatchedTestCase):
             self.assertIsInstance(r, pandas.Series)
             self.assertListEqual(
                 r.index.tolist(),
-                ["did", "cid", "initial", "final", "tone"]
+                [
+                    "did",
+                    "cid",
+                    "initial",
+                    "medial",
+                    "nucleus",
+                    "coda",
+                    "tone",
+                    "final",
+                    "pronunciation",
+                ]
             )
 
             count += 1
@@ -465,7 +509,17 @@ class TestDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_sample(self):
@@ -478,7 +532,17 @@ class TestDataset(PatchedTestCase):
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_shuffle(self):
@@ -501,7 +565,17 @@ class TestDataset(PatchedTestCase):
             self.assertIsInstance(data, pandas.DataFrame)
             self.assertListEqual(
                 data.columns.tolist(),
-                ["did", "cid", "initial", "final", "tone"]
+                [
+                    "did",
+                    "cid",
+                    "initial",
+                    "medial",
+                    "nucleus",
+                    "coda",
+                    "tone",
+                    "final",
+                    "pronunciation"
+                ]
             )
 
             count += 1
@@ -509,22 +583,207 @@ class TestDataset(PatchedTestCase):
         self.assertEqual(count, 2)
 
     def test_getitem(self):
-        data = self.dataset["08533"]
-        self.assertIsInstance(data, pandas.DataFrame)
-        self.assertEqual(data.shape[0], 20)
+        # accessing a column by name returns the column as a Series,
+        # including the real feature value columns
+        column = self.dataset["initial"]
+        self.assertIsInstance(column, pandas.Series)
+        self.assertEqual(column.shape[0], self.dataset.data.shape[0])
+
+    def test_getitem_view(self):
+        # accessing a view column by name returns the column as a
+        # Series, the recorded final column from the raw data and the
+        # pronunciation column joined from the feature value columns;
+        # the zero initial of the sample of the character 肩 joins
+        # literally as the dataset sets no placeholder
+        data = self.dataset.data
+        row = data[data["cid"] == "0538"].index[0]
+        self.assertEqual(self.dataset["final"][row], "iɛ̃")
+        self.assertEqual(self.dataset["pronunciation"][row], "∅iɛ̃45")
+
+    def test_getitem_view_cached(self):
+        # a view column missing from the raw data is joined at most once
+        # per dialect, the joined columns are cached per dialect on the
+        # dataset instance and reused by later accesses
+        self.dataset["pronunciation"]
+
+        for did in self.dataset.dialect_ids:
+            self.assertIn("pronunciation", self.dataset._view[did].columns)
+            self.assertTrue(
+                self.dataset._get_view(did, "pronunciation").equals(
+                    self.dataset._view[did]["pronunciation"]
+                )
+            )
+
+    def test_view_cache_per_instance(self):
+        # the joined view columns are cached on the dataset instance
+        # rather than shared across instances
+        self.dataset["pronunciation"]
+
+        other = dataset.Dataset(make_long())
+        self.assertEqual(other._view, {})
+
+    def test_data_keeps_recorded_final(self):
+        # a table holding a final column besides the segment columns
+        # keeps its own final column as is, with a warning about the
+        # possible conflict with the segments
+        table = pandas.DataFrame(
+            [
+                ("d", "1", "x", "", "u", "", "533", "u"),
+                ("d", "2", "b", "i", "ɛ̃", "", "45", "iɛ̃"),
+            ],
+            columns=[
+                "did", "cid", "initial", "medial", "nucleus", "coda",
+                "tone", "final"
+            ],
+        )
+        with self.assertLogs(
+            "sincomp._internal.dataset", level="WARNING"
+        ) as logs:
+            data = dataset.Dataset(table)
+
+        self.assertTrue(any("final" in message for message in logs.output))
+        output = data.data
+        self.assertListEqual(output["final"].tolist(), ["u", "iɛ̃"])
+        # the pronunciation column joins the segment columns rather than
+        # restoring the recorded final values
         self.assertListEqual(
-            data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            output["pronunciation"].tolist(), ["xu533", "biɛ̃45"]
         )
 
     def test_getitem_list(self):
-        data = self.dataset[["08533"]].data
-        self.assertIsInstance(data, pandas.DataFrame)
-        self.assertEqual(data.shape[0], 20)
+        # accessing several columns returns them as a DataFrame, mixing
+        # real and view columns
+        columns = self.dataset[["initial", "final", "tone"]]
+        self.assertIsInstance(columns, pandas.DataFrame)
         self.assertListEqual(
-            data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            columns.columns.tolist(),
+            ["initial", "final", "tone"]
         )
+        self.assertEqual(columns.shape[0], self.dataset.data.shape[0])
+
+    def test_getitem_unknown(self):
+        # unknown column names raise KeyError like a DataFrame
+        with self.assertRaises(KeyError):
+            self.dataset["unknown"]
+
+        with self.assertRaises(KeyError):
+            self.dataset[["initial", "unknown"]]
+
+        # an empty dataset holds no data to derive the columns from,
+        # feature value and view columns return empty results while
+        # unknown names still raise KeyError
+        empty = dataset.Dataset(pandas.DataFrame(columns=["did", "cid"]))
+        self.assertEqual(len(empty["final"]), 0)
+        with self.assertRaises(KeyError):
+            empty["unknown"]
+        self.assertListEqual(
+            empty[["final", "pronunciation"]].columns.tolist(),
+            ["final", "pronunciation"]
+        )
+
+    def test_view_columns(self):
+        # the view final column joins the medial, nucleus and coda
+        # columns, and the view pronunciation column joins the initial,
+        # medial, nucleus, coda and tone columns; missing values
+        # propagate to the result
+        data = dataset.Dataset(pandas.DataFrame([
+            ("d", "1", "a", "x", "u", "533"),
+            ("d", "2", "b", "∅", "iɛ̃", "45"),
+            ("d", "3", "c", "x", "ut", None),
+        ], columns=["did", "cid", "character", "initial", "final", "tone"]))
+
+        output = data.data
+        self.assertListEqual(
+            output.loc[0, ["final", "pronunciation"]].tolist(),
+            ["u", "xu533"]
+        )
+        self.assertListEqual(
+            output.loc[1, ["final", "pronunciation"]].tolist(),
+            ["iɛ̃", "∅iɛ̃45"]
+        )
+        # the final is complete even when the tone is missing, while the
+        # pronunciation is missing
+        self.assertEqual(output.loc[2, "final"], "ut")
+        self.assertTrue(pandas.isna(output.loc[2, "pronunciation"]))
+
+    def test_both_view_columns(self):
+        # a table holding both a final and a pronunciation column gets
+        # the feature value columns covered by either of them filled
+        # in: the segments split from the final column take precedence
+        # over those split from the pronunciation column
+        table = pandas.DataFrame(
+            [("d", "1", "u", "xu533")],
+            columns=["did", "cid", "final", "pronunciation"],
+        )
+        data = dataset.Dataset(table)
+
+        output = data.data
+        self.assertListEqual(
+            output.columns.tolist(),
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ],
+        )
+        self.assertListEqual(
+            output.iloc[0].tolist(),
+            ["d", "1", "x", "", "u", "", "533", "u", "xu533"],
+        )
+
+    def test_pronunciation_column(self):
+        # data tables may provide whole syllables in a pronunciation
+        # column; they are parsed into the initial, segments and tone
+        # columns, and the view final and pronunciation columns restore
+        # the original values
+        with self.assertLogs("sincomp._internal.dataset", level="WARNING"):
+            data = dataset.Dataset(pandas.DataFrame([
+                ("d", "1", "xu533"),
+                ("d", "2", "iɛ̃45"),
+                ("d", "3", "xu⁵⁵"),
+                ("d", "4", "ʰ533"),
+                ("d", "5", None),
+            ], columns=["did", "cid", "pronunciation"]))
+
+        output = data.data
+        self.assertEqual(output.shape[0], 3)
+        self.assertListEqual(
+            output.columns.tolist(),
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
+        )
+        self.assertListEqual(
+            output.loc[0, ["initial", "nucleus", "tone"]].tolist(),
+            ["x", "u", "533"]
+        )
+        # the zero initial is an empty value and joins as an empty string
+        self.assertListEqual(
+            output.loc[1, ["medial", "nucleus", "tone"]].tolist(),
+            ["i", "ɛ̃", "45"]
+        )
+        # the tone may be annotated with tone value characters
+        self.assertListEqual(
+            output.loc[2, ["initial", "nucleus", "tone"]].tolist(),
+            ["x", "u", "⁵⁵"]
+        )
+        # syllables that cannot be parsed into any valid feature value,
+        # including missing syllables, are dropped with a warning
+        self.assertListEqual(output["cid"].tolist(), ["1", "2", "3"])
 
     def test_add(self):
         other = dataset.Dataset(list(gen_long())[1])
@@ -540,7 +799,17 @@ class TestDataset(PatchedTestCase):
         )
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
 
@@ -552,12 +821,24 @@ class TestLinkDataset(PatchedTestCase):
             + dataset.Dataset(list(gen_long())[1])
 
     def test_get_data(self):
+        # the data of a dialect holds the real feature value columns
+        # followed by the view final and pronunciation columns
         data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_dialect_ids(self):
@@ -593,7 +874,17 @@ class TestLinkDataset(PatchedTestCase):
         )
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_data(self):
@@ -602,7 +893,17 @@ class TestLinkDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 89)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_iterrows(self):
@@ -611,7 +912,17 @@ class TestLinkDataset(PatchedTestCase):
             self.assertIsInstance(r, pandas.Series)
             self.assertListEqual(
                 r.index.tolist(),
-                ["did", "cid", "initial", "final", "tone"]
+                [
+                    "did",
+                    "cid",
+                    "initial",
+                    "medial",
+                    "nucleus",
+                    "coda",
+                    "tone",
+                    "final",
+                    "pronunciation"
+                ]
             )
 
             count += 1
@@ -635,7 +946,18 @@ class TestFileDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "character", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "character",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
     def test_dialect_ids(self):
@@ -658,7 +980,18 @@ class TestFileDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 47)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "character", "cid", "initial", "final", "tone"]
+            [
+                "did",
+                "character",
+                "cid",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
 
@@ -683,8 +1016,12 @@ class TestCCRDataset(PatchedTestCase):
                 "cid",
                 "character",
                 "initial",
-                "final",
+                "medial",
+                "nucleus",
+                "coda",
                 "tone",
+                "final",
+                "pronunciation",
                 "tone_category",
                 "note"
             ]
@@ -733,8 +1070,12 @@ class TestCCRDataset(PatchedTestCase):
                 "cid",
                 "character",
                 "initial",
-                "final",
+                "medial",
+                "nucleus",
+                "coda",
                 "tone",
+                "final",
+                "pronunciation",
                 "tone_category",
                 "note"
             ]
@@ -777,12 +1118,27 @@ class TestMCPDictDataset(PatchedTestCase):
                 "did",
                 "character",
                 "initial",
-                "final",
+                "medial",
+                "nucleus",
+                "coda",
                 "tone",
+                "final",
+                "pronunciation",
                 "tone_category",
                 "note"
             ]
         )
+        # the readings split into initial, medial, nucleus and coda, and
+        # the trailing tone category digits map to tone values, e.g. the
+        # sample of the character 丁 reads "tiŋ1"; the pronunciation
+        # column composes the syllable and the mapped tone value
+        row = data[data["character"] == "丁"].iloc[0]
+        self.assertEqual(row["initial"], "t")
+        self.assertEqual(row["nucleus"], "i")
+        self.assertEqual(row["coda"], "ŋ")
+        self.assertEqual(row["tone"], "31")
+        self.assertEqual(row["tone_category"], "陰平")
+        self.assertEqual(row["pronunciation"], "tiŋ31")
 
     def test_dialect_ids(self):
         self.assertListEqual(self.dataset.dialect_ids, ["無極", "趙縣"])
@@ -826,8 +1182,12 @@ class TestMCPDictDataset(PatchedTestCase):
                 "did",
                 "character",
                 "initial",
-                "final",
+                "medial",
+                "nucleus",
+                "coda",
                 "tone",
+                "final",
+                "pronunciation",
                 "tone_category",
                 "note"
             ]
@@ -848,13 +1208,31 @@ class TestBeidazihuiDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 5)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "character", "initial", "final", "tone"]
+            [
+                "did",
+                "character",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
-        # check initial/final/tone parsing
+        # check initial/final/tone parsing, the final split into its
+        # segments with zero segments as the placeholder
         row = data[data["character"] == "丁"].iloc[0]
         self.assertEqual(row["initial"], "t")
-        self.assertEqual(row["final"], "iŋ")
+        self.assertEqual(row["medial"], "∅")
+        self.assertEqual(row["nucleus"], "i")
+        self.assertEqual(row["coda"], "ŋ")
         self.assertEqual(row["tone"], "⁵⁵")
+        # the recorded final column is kept, and the pronunciation
+        # column joins the feature value columns with the zero segments
+        # masked out
+        self.assertEqual(row["final"], "iŋ")
+        self.assertEqual(row["pronunciation"], "tiŋ⁵⁵")
         # non-character entries like "E" are filtered out
         self.assertNotIn("E", data["character"].tolist())
 
@@ -872,15 +1250,18 @@ class TestBeidazihuiDataset(PatchedTestCase):
         data = self.dataset.get_data("Beijing")
         row = data[data["character"] == "一"].iloc[0]
         self.assertEqual(row["initial"], "∅")
-        self.assertEqual(row["final"], "i")
+        self.assertEqual(row["nucleus"], "i")
         self.assertEqual(row["tone"], "⁵⁵")
 
     def test_get_data_space_segments(self):
-        # segments in VALUE may be separated by spaces instead of dots
+        # segments in VALUE may be separated by spaces instead of dots;
+        # unlike the two-vowel finals iu and ui, the first vowel of the
+        # three-segment final iuː is the medial
         data = self.dataset.get_data("Xiamen")
         row = data[(data["character"] == "丈") & (data["tone"] == "³³")].iloc[0]
         self.assertEqual(row["initial"], "t")
-        self.assertEqual(row["final"], "iuː")
+        self.assertEqual(row["medial"], "i")
+        self.assertEqual(row["nucleus"], "uː")
         self.assertEqual(row["tone"], "³³")
 
     def test_get_data_missing_tone(self):
@@ -888,7 +1269,8 @@ class TestBeidazihuiDataset(PatchedTestCase):
         data = self.dataset.get_data("Xiamen")
         row = data[data["character"] == "冷"].iloc[0]
         self.assertEqual(row["initial"], "l")
-        self.assertEqual(row["final"], "ɪŋ")
+        self.assertEqual(row["nucleus"], "ɪ")
+        self.assertEqual(row["coda"], "ŋ")
         self.assertTrue(pandas.isna(row["tone"]))
 
     def test_dialect_ids(self):
@@ -926,7 +1308,17 @@ class TestBeidazihuiDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 19)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "character", "initial", "final", "tone"]
+            [
+                "did",
+                "character",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation"
+            ]
         )
 
 
@@ -989,7 +1381,19 @@ class TestZhongguoyuyanDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 20)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "character", "initial", "final", "tone", "note"]
+            [
+                "did",
+                "cid",
+                "character",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation",
+                "note"
+            ]
         )
 
     def test_dialect_ids(self):
@@ -1030,5 +1434,17 @@ class TestZhongguoyuyanDataset(PatchedTestCase):
         self.assertEqual(data.shape[0], 40)
         self.assertListEqual(
             data.columns.tolist(),
-            ["did", "cid", "character", "initial", "final", "tone", "note"]
+            [
+                "did",
+                "cid",
+                "character",
+                "initial",
+                "medial",
+                "nucleus",
+                "coda",
+                "tone",
+                "final",
+                "pronunciation",
+                "note"
+            ]
         )
