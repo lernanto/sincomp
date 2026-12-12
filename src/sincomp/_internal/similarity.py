@@ -9,6 +9,7 @@
 __author__ = '黄艺华 <lernanto@foxmail.com>'
 
 
+import itertools
 import logging
 import pandas
 import numpy
@@ -18,16 +19,39 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn.impute import SimpleImputer
 import joblib
 
-from . import dataset
 
+def cross_features(data, column=5):
+    r"""Construct the cross features of all pairwise feature combinations.
 
-def cross_features(data, column=3):
-    '''构造交叉特征'''
+    Parameters
+    ----------
+    data : numpy.ndarray of str
+        The wide feature table, of shape (n_characters,
+        n_dialects * column); the value of dialect ``d`` and feature
+        ``f`` is at column ``d * column + f``.
+    column : int, default=5
+        The number of features of each dialect.
+
+    Returns
+    -------
+    numpy.ndarray of str
+        The cross features, of shape (n_characters, n_dialects,
+        $n_{\mathrm{combinations}}$), where
+        $n_{\mathrm{combinations}} = column \cdot (column - 1) / 2$,
+        and combination ``k`` concatenates the values of the two
+        features of ``itertools.combinations(range(column), 2)[k]``.
+
+    Notes
+    -----
+    The source and the destination tables of a similarity measure are
+    crossed in the same combination order, so that each combination
+    of a source dialect pairs with the same combination of the
+    destination dialect.
+    """
 
     logging.info('constructing cross features ...')
     features = []
-    for i in range(column):
-        j = (i + 1) % column
+    for i, j in itertools.combinations(range(column), 2):
         features.append(
             data[:, numpy.arange(i, data.shape[1], column)] \
                 + data[:, numpy.arange(j, data.shape[1], column)]
@@ -134,43 +158,81 @@ def chi2_block(
     return (chisq - dof) / numpy.sqrt(2 * dof)
 
 def chi2(
-    src: dataset.Dataset | pandas.DataFrame | numpy.ndarray[str],
-    dest: dataset.Dataset | pandas.DataFrame | numpy.ndarray[str] | None = None,
-    feature_num: int = 3,
+    src: pandas.DataFrame | numpy.ndarray[str],
+    dest: pandas.DataFrame | numpy.ndarray[str] | None = None,
+    feature_num: int = 5,
     blocksize: tuple[int, int] = (100, 100),
     parallel: int = 1
 ) -> pandas.DataFrame | numpy.ndarray[float]:
-    """
-    使用卡方检验计算方言之间的相似度
+    r"""
+    Compute the chi-square similarities between dialects.
 
-    Parameters:
-        src: 源方言数据表
-        dest: 目标方言数据表，为 None 时和 `src` 相同
-        feature_num: `src` 和 `dest` 中特征数量，当 `src` 为 pandas.DataFrame 时，
-            从 `src` 自动推导
-        blocksize: 指定并行计算时每块数据的大小
-        parallel: 并行计算的并行数
+    Two dialects are similar when the phonological categories of one
+    dialect predict those of the other well, regardless of the actual
+    phonetic values: when the characters read ``x`` by ``src`` are
+    read ``y`` by ``dest`` without exception, and vice versa, the two
+    dialects differ in phonetic value but agree in phonological
+    category, and the statistic scores them as maximally similar.
+    The co-occurrence of the values of one feature combination of
+    ``src`` and of the same combination of ``dest`` feeds the test,
+    and the mean of the standardized chi-square statistics over all
+    pairwise feature combinations scores the similarity of the two
+    dialects.
 
-    Returns:
-        chi2: 源方言和目标方言两两之间的条件熵矩阵，当 `src` 和 `dest` 为
-            pandas.DataFrame 包含方言名称时，指定 `chi2` 的行列为相应名称
+    Parameters
+    ----------
+    src : pandas.DataFrame or numpy.ndarray of str
+        The source dialects. A wide DataFrame carries the feature
+        values of every dialect in one ``(dialect, feature)`` column
+        group per dialect; a 2-D string array carries them in
+        dialect-major order, the values of dialect ``d`` and feature
+        ``f`` at column ``d * feature_num + f``.
+    dest : pandas.DataFrame, numpy.ndarray of str or None, default=None
+        The destination dialects, in the same format as ``src``. When
+        ``None``, the similarities of ``src`` with itself are
+        computed.
+    feature_num : int, default=5
+        The number of features of each dialect. Only used with array
+        inputs; a DataFrame input infers the number from its column
+        groups.
+    blocksize : tuple of int, default=(100, 100)
+        The numbers of source and destination dialects per block of
+        the blockwise chi-square computation.
+    parallel : int, default=1
+        The number of parallel jobs.
 
-    思路为，如果 A 方言的声母 + 韵母能很大程度预测 B 方言的声母 + 韵母，说明 B 方言接近 A 方言。
-    这种预测能力通过卡方检验来衡量，卡方值越大表示越相似。
-    遍历 A 方言及 B 方言的声母、韵母、声调组合，取平均得到 A、B 方言之间的相似度评分。
+    Returns
+    -------
+    pandas.DataFrame or numpy.ndarray of float
+        The pairwise chi-square similarities, of shape
+        (n_src_dialects, n_dest_dialects); the larger the value, the
+        more similar the dialects. A DataFrame indexed and columned by
+        the dialect IDs is returned for DataFrame inputs.
 
-    理论上由于自由度不同，卡方值不能直接比较，而应该比较相应的 p-value，但由于统计得出的卡方值非常大，
-    导致计算出的 p-value 下溢为0，不能比较，另一方面由于自由度都比较大，卡方值近似于正态分布，
-    可以把卡方值正则化到标准正态分布后进行比较。
-
-    卡方检验对于 A、B 方言是对称的，即理论上相似度矩阵是对称阵，但由于计算精度的原因可能出现极小的误差导致不对称。
-    可以取相似度矩阵和其转置的平均来强制保证对称性。
+    Notes
+    -----
+    The syllable-level co-occurrence frequencies are too sparse to
+    support reliable estimates, so the syllables are split into
+    features and every pairwise feature combination is tested
+    separately: the co-occurrence of the values of one combination of
+    ``src`` and of the same combination of ``dest`` yields one
+    chi-square statistic. The statistic is standardized as
+    $(\chi^2 - \mathrm{dof}) / \sqrt{2 \cdot \mathrm{dof}}$, which
+    approaches the standard normal distribution as the degrees of
+    freedom grow, so the values of the different combinations and
+    dialect pairs stay comparable: the p-values of the strongly
+    correlated dialects underflow to zero, while the standardized
+    values do not.
+    The chi-square test is symmetric in its two inputs, and the score
+    preserves the symmetry: ``src`` and ``dest`` are crossed into the
+    same feature combinations in the same order, and the mean over
+    the combinations is taken.
     """
 
     if dest is None:
         dest = src
 
-    if isinstance(src, dataset.Dataset | pandas.DataFrame):
+    if isinstance(src, pandas.DataFrame):
         # 从传入的 DataFrame 推导方言数和特征数，要求方言按顺序排列，且特征数量和顺序都相同
         index = src.columns.get_level_values(0).drop_duplicates()
         src_num = index.shape[0]
@@ -180,7 +242,7 @@ def chi2(
         index = None
         src_num = src.shape[1] // feature_num
 
-    if isinstance(dest, dataset.Dataset | pandas.DataFrame):
+    if isinstance(dest, pandas.DataFrame):
         columns = dest.columns.get_level_values(0).drop_duplicates()
         dest_num = columns.shape[0]
         dest = dest.values
@@ -231,8 +293,8 @@ def chi2(
     col_block = (dest_num + blocksize[1] - 1) // blocksize[1]
 
     logging.info(
-        f'computing X2 for {feature_num} x {row_block} x {col_block} blocks, '
-        f'block size = {blocksize} ...'
+        f"computing X2 for {feature_column} x {row_block} x "
+        f"{col_block} blocks, block size = {blocksize} ..."
     )
 
     chisq = numpy.zeros((src_num, dest_num), dtype=numpy.float32)
@@ -343,32 +405,76 @@ def _entropy(
     return entropy
 
 def entropy(
-    src: dataset.Dataset | pandas.DataFrame | numpy.ndarray[str],
-    dest: dataset.Dataset | pandas.DataFrame | numpy.ndarray[str] | None = None,
-    feature_num: int = 3,
+    src: pandas.DataFrame | numpy.ndarray[str],
+    dest: pandas.DataFrame | numpy.ndarray[str] | None = None,
+    feature_num: int = 5,
     blocksize: tuple[int, int] = (100, 100),
     parallel: int = 1
 ) -> pandas.DataFrame | numpy.ndarray[float]:
-    """
-    计算方言之间的条件熵
+    r"""
+    Compute the conditional entropies between dialects.
 
-    Parameters:
-        src: 源方言数据表
-        dest: 目标方言数据表，为 None 时和 `src` 相同
-        feature_num: `src` 和 `dest` 中特征数量，当 `src` 为 pandas.DataFrame 时，
-            从 `src` 自动推导
-        blocksize: 指定并行计算时每块数据的大小
-        parallel: 并行计算的并行数
+    One dialect predicts another when its phonological categories
+    determine those of the other, whatever the actual phonetic values
+    are. The conditional entropy
+    $H(s_{dest} \mid s_{src}) = \mathbb{E}[-\log P(s_{dest} \mid s_{src})]$
+    scores this predictive power: the smaller the entropy, the more
+    similar the dialects. The score is one-directional,
+    $H(s_{dest} \mid s_{src}) \ne H(s_{src} \mid s_{dest})$, and its
+    symmetrization, when desired, is up to the caller.
 
-    Returns:
-        entropy: 源方言和目标方言两两之间的条件熵矩阵，当 `src` 和 `dest` 为
-            pandas.DataFrame 包含方言名称时，指定 `entropy` 的行列为相应名称
+    Parameters
+    ----------
+    src : pandas.DataFrame or numpy.ndarray of str
+        The source dialects. A wide DataFrame carries the feature
+        values of every dialect in one ``(dialect, feature)`` column
+        group per dialect; a 2-D string array carries them in
+        dialect-major order, the values of dialect ``d`` and feature
+        ``f`` at column ``d * feature_num + f``.
+    dest : pandas.DataFrame, numpy.ndarray of str or None, default=None
+        The destination dialects, in the same format as ``src``. When
+        ``None``, the similarities of ``src`` with itself are
+        computed.
+    feature_num : int, default=5
+        The number of features of each dialect. Only used with array
+        inputs; a DataFrame input infers the number from its column
+        groups.
+    blocksize : tuple of int, default=(100, 100)
+        The numbers of source and destination dialects per block of
+        the blockwise entropy computation.
+    parallel : int, default=1
+        The number of parallel jobs.
+
+    Returns
+    -------
+    pandas.DataFrame or numpy.ndarray of float
+        The pairwise conditional entropies, of shape
+        (n_src_dialects, n_dest_dialects); the smaller the value, the
+        more similar the dialects. A DataFrame indexed and columned by
+        the dialect IDs is returned for DataFrame inputs.
+
+    Notes
+    -----
+    The syllable-level estimate of $P(s_{dest} \mid s_{src})$ is too
+    sparse to support reliable estimates, so the syllables are split
+    into features and the destination features are predicted
+    separately.
+    For each destination feature, the source feature combinations
+    serve as the conditions: the destination initial, for example,
+    may fail to be predicted by the source initial alone while the
+    initial and the tone together do, as when the mergers of the
+    source initials are split by the tone categories. The conditional
+    entropy of each destination feature takes the minimum over all
+    the source feature combinations, since a combination not
+    containing the same feature of the source may predict the
+    destination feature better, and the entropies of the destination
+    features are summed into the score of the dialect pair.
     """
 
     if dest is None:
         dest = src
 
-    if isinstance(src, dataset.Dataset | pandas.DataFrame):
+    if isinstance(src, pandas.DataFrame):
         index = src.columns.get_level_values(0).drop_duplicates()
         src_num = index.shape[0]
         feature_num = src.shape[1] // src_num
@@ -377,7 +483,7 @@ def entropy(
         index = None
         src_num = src.shape[1] // feature_num
 
-    if isinstance(dest, dataset.Dataset | pandas.DataFrame):
+    if isinstance(dest, pandas.DataFrame):
         columns = dest.columns.get_level_values(0).drop_duplicates()
         dest_num = columns.shape[0]
         dest = dest.values
@@ -441,7 +547,11 @@ def entropy(
         row = i // col_block * blocksize[0]
         col = i % col_block * blocksize[1]
 
-        # 归并同一组方言对多个特征和目标的条件熵
+        # merge the conditional entropies of the multiple features and
+        # targets of one dialect pair: each destination feature takes
+        # the minimum conditional entropy over all the source feature
+        # combinations, then the entropies are summed over the
+        # destination features
         ent[row:row + blocksize[0], col:col + blocksize[1]] = numpy.sum(
             numpy.min(
                 e.reshape(
