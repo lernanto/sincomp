@@ -29,26 +29,15 @@ from sincomp.cli import reconstruct as reconstruct_cli
 
 
 def _reconstruct_output_args(directory):
-    filenames = [
-        "reconstruction.csv",
-        "clusters.csv",
-        "cluster_phones.csv",
-        "initial_tree.csv",
-        "final_tree.csv",
-        "tone_tree.csv",
-    ]
-    options = [
-        "--reconstruction-file",
-        "--clusters-file",
-        "--cluster-phones-file",
-        "--initial-tree-file",
-        "--final-tree-file",
-        "--tone-tree-file",
-    ]
     return [
-        value
-        for option, filename in zip(options, filenames)
-        for value in (option, os.path.join(directory, filename))
+        "--reconstruction-file",
+        os.path.join(directory, "reconstruction.csv"),
+        "--clusters-file",
+        os.path.join(directory, "clusters.csv"),
+        "--cluster-phones-file",
+        os.path.join(directory, "cluster_phones.csv"),
+        "--tree-file-prefix",
+        os.path.join(directory, ""),
     ]
 
 
@@ -113,7 +102,9 @@ def _write_segment_annotations(path: str) -> None:
 
     annotations = (
         _build_reconstruct_data()
-        .groupby("cid", sort=False)[["initial", "final", "tone"]]
+        .groupby("cid", sort=False)[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ]
         .first()
         .reset_index()
     )
@@ -165,7 +156,7 @@ class TestReconstructCli(unittest.TestCase):
         self.assertEqual(args.reconstruction_file, "reconstruction.csv")
         self.assertEqual(args.clusters_file, "clusters.csv")
         self.assertEqual(args.cluster_phones_file, "cluster_phones.csv")
-        self.assertEqual(args.tone_tree_file, "tone_tree.csv")
+        self.assertEqual(args.tree_file_prefix, "tree_")
         self.assertFalse(hasattr(args, "output_dir"))
         inference_args = parser.parse_args(["inference"])
         self.assertEqual(
@@ -456,7 +447,9 @@ class TestReconstructCli(unittest.TestCase):
             reconstruct_cli.OneHotEncoder(handle_unknown="ignore"),
             reconstruct_cli.DecisionTreeClassifier(),
         ).fit(x, y)
-        rules = reconstruct_cli.extract_tree_rules(classifier)
+        rules = reconstruct_cli.extract_tree_rules(
+            classifier, ("initial", "final")
+        )
 
         for rule in rules:
             conditions = rule["conditions"]
@@ -492,7 +485,9 @@ class TestReconstructCli(unittest.TestCase):
             reconstruct_cli.OneHotEncoder(handle_unknown="ignore"),
             reconstruct_cli.DecisionTreeClassifier(),
         ).fit(x, y)
-        rules = reconstruct_cli.extract_tree_rules(classifier)
+        rules = reconstruct_cli.extract_tree_rules(
+            classifier, ("initial", "final")
+        )
 
         observed = {"initial": {"p", "k", "t"}}
         for rule in rules:
@@ -536,7 +531,9 @@ class TestReconstructCli(unittest.TestCase):
                 )),
             ]
         )
-        rules = reconstruct_cli.extract_tree_rules(classifier)
+        rules = reconstruct_cli.extract_tree_rules(
+            classifier, ("initial", "final")
+        )
 
         # the unsatisfiable leaf is dropped, the other two leaves keep
         # their rewritten single positive conditions
@@ -559,12 +556,16 @@ class TestReconstructCli(unittest.TestCase):
             ],
             columns=["did", "cid", "initial"],
         )
-        data["final"] = pandas.NA
+        data["medial"] = pandas.NA
+        data["nucleus"] = pandas.NA
+        data["coda"] = pandas.NA
         data["tone"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 0, 0],
-                "final_cluster": [0, 0, 0],
+                "medial_cluster": [0, 0, 0],
+                "nucleus_cluster": [0, 0, 0],
+                "coda_cluster": [0, 0, 0],
                 "tone_cluster": [0, 0, 0],
             },
             index=pandas.Index(["c0", "c1", "c2"], name="cid"),
@@ -606,12 +607,16 @@ class TestReconstructCli(unittest.TestCase):
             ],
             columns=["did", "cid", "initial"],
         )
-        data["final"] = pandas.NA
+        data["medial"] = pandas.NA
+        data["nucleus"] = pandas.NA
+        data["coda"] = pandas.NA
         data["tone"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 0, 0, 1],
-                "final_cluster": [0, 0, 0, 0],
+                "medial_cluster": [0, 0, 0, 0],
+                "nucleus_cluster": [0, 0, 0, 0],
+                "coda_cluster": [0, 0, 0, 0],
                 "tone_cluster": [0, 0, 0, 0],
             },
             index=pandas.Index(["c0", "c1", "c2", "c3"], name="cid"),
@@ -637,12 +642,16 @@ class TestReconstructCli(unittest.TestCase):
             ],
             columns=["did", "cid", "initial"],
         )
-        data["final"] = pandas.NA
+        data["medial"] = pandas.NA
+        data["nucleus"] = pandas.NA
+        data["coda"] = pandas.NA
         data["tone"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 0, 0],
-                "final_cluster": [0, 0, 0],
+                "medial_cluster": [0, 0, 0],
+                "nucleus_cluster": [0, 0, 0],
+                "coda_cluster": [0, 0, 0],
                 "tone_cluster": [0, 0, 0],
             },
             index=pandas.Index(["c0", "c1", "c2"], name="cid"),
@@ -682,21 +691,25 @@ class TestReconstructCli(unittest.TestCase):
     def test_merge_cluster_phonemes(self):
         data = pandas.DataFrame(
             [
-                # final i only follows the ts initial
+                # nucleus i only follows the ts initial
                 ("d1", "c0", "ts", "i", "55"),
                 ("d2", "c0", "ts", "i", "55"),
-                # final ei only follows the p initial
+                # nucleus ei only follows the p initial
                 ("d1", "c1", "p", "ei", "55"),
                 ("d2", "c1", "p", "ei", "55"),
                 # in d2, ei also contrasts with i after ts
                 ("d1", "c3", "ts", "ei", "55"),
             ],
-            columns=["did", "cid", "initial", "final", "tone"],
+            columns=["did", "cid", "initial", "nucleus", "tone"],
         )
+        data["medial"] = pandas.NA
+        data["coda"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 1, 0],
-                "final_cluster": [1, 2, 3],
+                "medial_cluster": [0, 0, 0],
+                "nucleus_cluster": [1, 2, 3],
+                "coda_cluster": [0, 0, 0],
                 "tone_cluster": [0, 0, 0],
             },
             index=pandas.Index(["c0", "c1", "c3"], name="cid"),
@@ -714,7 +727,7 @@ class TestReconstructCli(unittest.TestCase):
             "initial": numpy.array(
                 [[1.0, 0.0], [0.95, 0.312], [0.95, 0.312]]
             ),
-            "final": numpy.array(
+            "nucleus": numpy.array(
                 [[1.0, 0.0], [0.9, 0.1], [0.95, 0.05]]
             ),
             "tone": numpy.array([[1.0], [1.0], [1.0]]),
@@ -722,11 +735,11 @@ class TestReconstructCli(unittest.TestCase):
         phonemes = reconstruct_cli.merge_cluster_phonemes(
             result, embeddings, distributions
         )
-        # final clusters 2 and 3 share the phone ei with complementary
+        # nucleus clusters 2 and 3 share the phone ei with complementary
         # environments, so they share one phoneme
-        self.assertEqual(phonemes[("final", 1)], "i")
-        self.assertEqual(phonemes[("final", 2)], "ei")
-        self.assertEqual(phonemes[("final", 3)], "ei")
+        self.assertEqual(phonemes[("nucleus", 1)], "i")
+        self.assertEqual(phonemes[("nucleus", 2)], "ei")
+        self.assertEqual(phonemes[("nucleus", 3)], "ei")
         # cluster 1 contrasts with the ei group on one character in d1
         # and keeps its own phoneme
 
@@ -736,9 +749,9 @@ class TestReconstructCli(unittest.TestCase):
             result, embeddings, distributions,
             max_merge_tolerance=1,
         )
-        self.assertEqual(phonemes[("final", 1)], "ei")
-        self.assertEqual(phonemes[("final", 2)], "ei")
-        self.assertEqual(phonemes[("final", 3)], "ei")
+        self.assertEqual(phonemes[("nucleus", 1)], "ei")
+        self.assertEqual(phonemes[("nucleus", 2)], "ei")
+        self.assertEqual(phonemes[("nucleus", 3)], "ei")
 
         # a lower similarity threshold merges the initial clusters,
         # whose environments overlap by one character
@@ -765,12 +778,16 @@ class TestReconstructCli(unittest.TestCase):
                 ("d1", "c3", "tʰ", "n", "55"),
                 ("d2", "c3", "tʰ", "a", "55"),
             ],
-            columns=["did", "cid", "initial", "final", "tone"],
+            columns=["did", "cid", "initial", "nucleus", "tone"],
         )
+        data["medial"] = pandas.NA
+        data["coda"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 1, 2, 3],
-                "final_cluster": [1, 1, 2, 2],
+                "medial_cluster": [0, 0, 0, 0],
+                "nucleus_cluster": [1, 1, 2, 2],
+                "coda_cluster": [0, 0, 0, 0],
                 "tone_cluster": [0, 0, 0, 0],
             },
             index=pandas.Index(["c0", "c1", "c2", "c3"], name="cid"),
@@ -778,10 +795,10 @@ class TestReconstructCli(unittest.TestCase):
         distributions = reconstruct_cli.cluster_phone_distributions(
             data, result
         )
-        # orthogonal embeddings keep the final clusters unmerged
+        # orthogonal embeddings keep the nucleus clusters unmerged
         embeddings = {
             "initial": numpy.eye(4),
-            "final": numpy.array(
+            "nucleus": numpy.array(
                 [[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0]]
             ),
             "tone": numpy.ones((4, 1)),
@@ -791,10 +808,10 @@ class TestReconstructCli(unittest.TestCase):
         )
         # both clusters are dominated by a; the rare n (1 of 4 samples)
         # is not eligible as a label, so the second cluster shares a
-        self.assertEqual(phonemes[("final", 1)], "a₁")
-        self.assertEqual(phonemes[("final", 2)], "a₂")
+        self.assertEqual(phonemes[("nucleus", 1)], "a₁")
+        self.assertEqual(phonemes[("nucleus", 2)], "a₂")
         self.assertNotIn(
-            "n", phonemes[phonemes.index.get_level_values(0) == "final"]
+            "n", phonemes[phonemes.index.get_level_values(0) == "nucleus"]
         )
 
     def test_merge_cluster_phonemes_includes_feature_only_clusters(self):
@@ -803,12 +820,16 @@ class TestReconstructCli(unittest.TestCase):
                 ("d1", "c0", "p", "a", "55"),
                 ("d1", "c1", "t", "a", "55"),
             ],
-            columns=["did", "cid", "initial", "final", "tone"],
+            columns=["did", "cid", "initial", "nucleus", "tone"],
         )
+        data["medial"] = pandas.NA
+        data["coda"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 1],
-                "final_cluster": [0, -1],
+                "medial_cluster": [0, 0],
+                "nucleus_cluster": [0, -1],
+                "coda_cluster": [0, 0],
                 "tone_cluster": [0, 0],
             },
             index=pandas.Index(["c0", "c1"], name="cid"),
@@ -818,7 +839,7 @@ class TestReconstructCli(unittest.TestCase):
         )
         embeddings = {
             "initial": numpy.array([[1.0, 0.0], [0.0, 1.0]]),
-            "final": numpy.array([[1.0, 0.0], [1.0, 0.0]]),
+            "nucleus": numpy.array([[1.0, 0.0], [1.0, 0.0]]),
             "tone": numpy.array([[1.0], [1.0]]),
         }
 
@@ -840,12 +861,16 @@ class TestReconstructCli(unittest.TestCase):
                 ("d1", "c2", "t", "a", "22"),
                 ("d1", "c3", "t", "a", "22"),
             ],
-            columns=["did", "cid", "initial", "final", "tone"],
+            columns=["did", "cid", "initial", "nucleus", "tone"],
         )
+        data["medial"] = pandas.NA
+        data["coda"] = pandas.NA
         result = pandas.DataFrame(
             {
                 "initial_cluster": [0, 0, 1, 1],
-                "final_cluster": [0, 0, 0, 0],
+                "medial_cluster": [0, 0, 0, 0],
+                "nucleus_cluster": [0, 0, 0, 0],
+                "coda_cluster": [0, 0, 0, 0],
                 "tone_cluster": [0, 0, 1, 1],
             },
             index=pandas.Index(["c0", "c1", "c2", "c3"], name="cid"),
@@ -857,7 +882,7 @@ class TestReconstructCli(unittest.TestCase):
             "initial": numpy.array(
                 [[1.0, 0.0], [1.0, 0.0], [0.9, 0.436], [0.9, 0.436]]
             ),
-            "final": numpy.ones((4, 1)),
+            "nucleus": numpy.ones((4, 1)),
             "tone": numpy.array(
                 [[1.0, 0.0], [1.0, 0.0], [0.95, 0.312], [0.95, 0.312]]
             ),
@@ -897,13 +922,19 @@ class TestReconstructCli(unittest.TestCase):
                 sorted(result.columns),
                 [
                     "character",
+                    "coda",
+                    "coda_cluster",
+                    "coda_phoneme",
                     "dialect_count",
-                    "final",
-                    "final_cluster",
-                    "final_phoneme",
                     "initial",
                     "initial_cluster",
                     "initial_phoneme",
+                    "medial",
+                    "medial_cluster",
+                    "medial_phoneme",
+                    "nucleus",
+                    "nucleus_cluster",
+                    "nucleus_phoneme",
                     "tone",
                     "tone_cluster",
                     "tone_phoneme",
@@ -916,8 +947,9 @@ class TestReconstructCli(unittest.TestCase):
             # its cluster
             self.assertFalse(
                 result[[
-                    "initial", "final", "tone",
-                    "initial_phoneme", "final_phoneme", "tone_phoneme",
+                    "initial", "medial", "nucleus", "coda", "tone",
+                    "initial_phoneme", "medial_phoneme", "nucleus_phoneme",
+                    "coda_phoneme", "tone_phoneme",
                 ]].isna().any().any()
             )
 
@@ -949,9 +981,11 @@ class TestReconstructCli(unittest.TestCase):
             # character ID and cluster ID, merges hold the two child
             # node IDs and only keep a cluster ID when both children
             # belong to one cluster
-            for feature in ("initial", "final", "tone"):
+            for feature in (
+                "initial", "medial", "nucleus", "coda", "tone"
+            ):
                 sub = pandas.read_csv(
-                    os.path.join(tmp, f"{feature}_tree.csv")
+                    os.path.join(tmp, f"{feature}.csv")
                 )
                 self.assertListEqual(
                     list(sub.columns),
@@ -972,13 +1006,18 @@ class TestReconstructCli(unittest.TestCase):
                 self.assertEqual(len(leaves), int(sub["size"].max()))
                 self.assertTrue(leaves["cid"].notna().all())
                 self.assertTrue(sub[sub["left"].notna()]["cid"].isna().all())
-                # the cluster ID of every leaf matches the clustering
-                # result, and the root is the split point of the top
-                # clusters and holds none
+                # the tree records the clustering stage before the
+                # dissolution: within one tree cluster, either every
+                # leaf keeps its cluster in the result (kept cluster)
+                # or none does (dissolved cluster, whose characters are
+                # reassigned to other clusters after the merging), and
+                # the root is the split point of the top clusters and
+                # holds none
                 merged = leaves.set_index("cid")["cluster"]
                 expected = result.loc[merged.index, f"{feature}_cluster"]
-                self.assertListEqual(
-                    merged.astype(int).tolist(), expected.astype(int).tolist()
+                consistent = (merged == expected).groupby(merged).unique()
+                self.assertTrue(
+                    all(len(values) == 1 for values in consistent)
                 )
                 self.assertTrue(pandas.isna(root["cluster"]))
 
@@ -989,6 +1028,82 @@ class TestReconstructCli(unittest.TestCase):
             self.assertFalse(
                 os.path.isfile(os.path.join(tmp, "reconstruct.json"))
             )
+        get_dataset.assert_called_with("stub")
+
+    @mock.patch(
+        "sincomp.cli.reconstruct.datasets.get",
+        return_value=_make_reconstruct_dataset(),
+    )
+    def test_reconstruct_with_configured_features(self, get_dataset):
+        # --features selects the features to align and reconstruct; the
+        # features outside the selection leave no output
+        with tempfile.TemporaryDirectory() as tmp:
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(
+                    reconstruct_cli.main([
+                        "--dataset", "stub",
+                        "--dialects", "08533", "23C57",
+                        "--features", "initial", "tone",
+                        *_reconstruct_output_args(tmp),
+                        "--embedding-size", "4",
+                    ]),
+                    0,
+                )
+
+            result = pandas.read_csv(
+                os.path.join(tmp, "reconstruction.csv"), index_col="cid"
+            )
+            self.assertListEqual(
+                sorted(result.columns),
+                [
+                    "character",
+                    "dialect_count",
+                    "initial",
+                    "initial_cluster",
+                    "initial_phoneme",
+                    "tone",
+                    "tone_cluster",
+                    "tone_phoneme",
+                ],
+            )
+            summary = output.getvalue()
+            self.assertIn("initial: ", summary)
+            self.assertIn("tone: ", summary)
+            self.assertNotIn("final: ", summary)
+            # the trees of the configured features are written, the
+            # feature outside the selection is not
+            self.assertTrue(
+                os.path.isfile(os.path.join(tmp, "initial.csv"))
+            )
+            self.assertTrue(
+                os.path.isfile(os.path.join(tmp, "tone.csv"))
+            )
+            self.assertFalse(
+                os.path.isfile(os.path.join(tmp, "final.csv"))
+            )
+
+            # inference consumes the reconstruction with the same
+            # features and predicts them alone
+            rules_output = StringIO()
+            with redirect_stdout(rules_output):
+                self.assertEqual(
+                    reconstruct_cli.main([
+                        "inference",
+                        "--dataset", "stub",
+                        "--dialects", "08533",
+                        "--features", "initial", "tone",
+                        *_inference_output_args(tmp),
+                    ]),
+                    0,
+                )
+            predictions = pandas.read_csv(
+                os.path.join(tmp, "predictions.csv")
+            )
+            self.assertIn("predicted_initial", predictions.columns)
+            self.assertIn("predicted_tone", predictions.columns)
+            self.assertNotIn("predicted_final", predictions.columns)
+
         get_dataset.assert_called_with("stub")
 
     @mock.patch("sincomp.cli.reconstruct.datasets.get")
@@ -1041,7 +1156,7 @@ class TestReconstructCli(unittest.TestCase):
             self.assertEqual(result.loc["0107", "dialect_count"], 1)
             self.assertEqual(result.loc["0024", "dialect_count"], 2)
             # and it is still assigned to clusters
-            for feature in ("initial", "final", "tone"):
+            for feature in ("initial", "medial", "nucleus", "coda", "tone"):
                 self.assertFalse(
                     pandas.isna(result.loc["0107", f"{feature}_cluster"])
                 )
@@ -1070,7 +1185,7 @@ class TestReconstructCli(unittest.TestCase):
                 os.path.join(tmp, "reconstruction.csv"), index_col="cid"
             )
             self.assertEqual(len(result), 20)
-            for feature in ("initial", "final", "tone"):
+            for feature in ("initial", "medial", "nucleus", "coda", "tone"):
                 self.assertIn(f"{feature}_cluster", result.columns)
         get_dataset.assert_called_with("stub")
 
@@ -1103,8 +1218,8 @@ class TestReconstructCli(unittest.TestCase):
                     0,
                 )
             # one rule file for all dialects, with leading did and
-            # feature columns marking the dialect and the initial,
-            # final and tone rules
+            # feature columns marking the dialect and the five feature
+            # rules
             rules_file = os.path.join(tmp, "rules.csv")
             self.assertTrue(os.path.isfile(rules_file))
             all_rules = pandas.read_csv(rules_file, dtype=str)
@@ -1114,7 +1229,9 @@ class TestReconstructCli(unittest.TestCase):
                     "did",
                     "feature",
                     "reconstructed_initial",
-                    "reconstructed_final",
+                    "reconstructed_medial",
+                    "reconstructed_nucleus",
+                    "reconstructed_coda",
                     "reconstructed_tone",
                     "phone",
                     "support",
@@ -1126,7 +1243,7 @@ class TestReconstructCli(unittest.TestCase):
             )
             self.assertListEqual(
                 sorted(all_rules["feature"].unique().tolist()),
-                ["final", "initial", "tone"],
+                ["coda", "initial", "medial", "nucleus", "tone"],
             )
             self.assertTrue(all_rules["phone"].notna().all())
             self.assertTrue((all_rules["support"] != "0").all())
@@ -1155,10 +1272,12 @@ class TestReconstructCli(unittest.TestCase):
                 list(predictions.columns),
                 [
                     "did", "name", "cid", "character",
-                    "initial", "final", "tone", "note",
-                    "reconstructed_initial", "reconstructed_final",
+                    "initial", "medial", "nucleus", "coda", "tone", "note",
+                    "reconstructed_initial", "reconstructed_medial",
+                    "reconstructed_nucleus", "reconstructed_coda",
                     "reconstructed_tone",
-                    "predicted_initial", "predicted_final", "predicted_tone",
+                    "predicted_initial", "predicted_medial",
+                    "predicted_nucleus", "predicted_coda", "predicted_tone",
                 ],
             )
             names = {"08533": "Alpha", "23C57": "Beta"}
@@ -1166,10 +1285,11 @@ class TestReconstructCli(unittest.TestCase):
                 block = predictions[predictions["did"] == did]
                 self.assertEqual(len(block), len(reconstruction))
                 self.assertTrue((block["name"] == names[did]).all())
-                for feature in ("initial", "final", "tone"):
+                for feature in ("initial", "medial", "nucleus", "coda", "tone"):
                     self.assertTrue(block[feature].notna().all())
                 for feature in (
-                    "predicted_initial", "predicted_final", "predicted_tone",
+                    "predicted_initial", "predicted_medial",
+                    "predicted_nucleus", "predicted_coda", "predicted_tone",
                 ):
                     self.assertTrue(block[feature].notna().all())
 
@@ -1192,7 +1312,7 @@ class TestReconstructCli(unittest.TestCase):
                 report,
                 r"(?m)^mean\s+\s+\d\.\d{4}\s+\d\.\d{4}\s+\d\.\d{4}",
             )
-            for feature in ("initial", "final", "tone"):
+            for feature in ("initial", "medial", "nucleus", "coda", "tone"):
                 self.assertIn(feature, report)
         get_dataset.assert_called_with("stub")
 
@@ -1289,15 +1409,10 @@ class TestReconstructCli(unittest.TestCase):
         text = output.getvalue()
         self.assertIn("mean", text)
         self.assertIn("std", text)
-        self.assertIn("initial", text)
-        self.assertIn("final", text)
-        self.assertIn("tone", text)
-        self.assertIn("initial_clusters", text)
-        self.assertIn("initial_phonemes", text)
-        self.assertIn("final_clusters", text)
-        self.assertIn("final_phonemes", text)
-        self.assertIn("tone_clusters", text)
-        self.assertIn("tone_phonemes", text)
+        for feature in ("initial", "medial", "nucleus", "coda", "tone"):
+            self.assertIn(feature, text)
+            self.assertIn(f"{feature}_clusters", text)
+            self.assertIn(f"{feature}_phonemes", text)
         self.assertIn("Data summary:", text)
         self.assertIn("min_dialect_coverage: 0.5", text)
         cluster_report = text.split(
@@ -1353,7 +1468,7 @@ class TestReconstructCli(unittest.TestCase):
                 os.path.join(tmp, "reconstruction.csv"), index_col="cid"
             )
             # a huge threshold puts every character in one cluster
-            for feature in ("initial", "final", "tone"):
+            for feature in ("initial", "medial", "nucleus", "coda", "tone"):
                 self.assertEqual(
                     result[f"{feature}_cluster"].nunique(), 1
                 )
@@ -1385,7 +1500,7 @@ class TestReconstructCli(unittest.TestCase):
                 os.path.join(tmp, "reconstruction.csv"), index_col="cid"
             )
             self.assertIn("character", result.columns)
-            for feature in ("initial", "final", "tone"):
+            for feature in ("initial", "medial", "nucleus", "coda", "tone"):
                 self.assertIn(feature, result.columns)
                 self.assertIn(f"{feature}_cluster", result.columns)
                 # the annotations provide the phones and the phonemes
