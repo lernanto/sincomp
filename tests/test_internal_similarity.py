@@ -12,6 +12,7 @@ __author__ = "黄艺华 <lernanto@foxmail.com>"
 import unittest
 
 import numpy
+import pandas
 
 from sincomp._internal import similarity
 
@@ -24,7 +25,13 @@ class TestSimilarity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.data = make_wide()
+        cls.data = make_wide().loc[
+            :,
+            pandas.IndexSlice[
+                :,
+                ["initial", "medial", "nucleus", "coda", "tone"],
+            ],
+        ]
 
     def test_chi2(self):
         # the similarity matrix is square over the dialects and finite
