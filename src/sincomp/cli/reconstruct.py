@@ -17,7 +17,8 @@ reconstruct
     writes character-level cluster, phone and phoneme assignments to
     ``--reconstruction-file``, cluster summaries to ``--clusters-file``
     and ``--cluster-phones-file``, and clustering trees to
-    ``--initial-tree-file``, ``--final-tree-file`` and ``--tone-tree-file``.
+    ``--tree-file-prefix``, one ``<prefix><feature>.csv`` file per
+    feature (default prefix ``tree_``).
 
 inference
     Use a reconstruction produced by ``reconstruct`` to infer each
@@ -38,6 +39,12 @@ All commands accept a flat JSON ``--config`` file whose keys are
 command-line option names without leading dashes. Each command uses
 only the options it supports, and command-line values take precedence
 over the config.
+
+The pipeline aligns and reconstructs one segment feature after
+another. The features default to the five segment features
+(``initial``, ``medial``, ``nucleus``, ``coda`` and ``tone``) and
+are reconfigured with ``--features``, which every command accepts;
+the dialect data must provide one column per feature.
 """
 
 __author__ = '黄艺华 <lernanto@foxmail.com>'
@@ -66,8 +73,6 @@ from ..preprocessing import long_to_wide
 
 
 logger = logging.getLogger(__name__)
-
-FEATURES = ("initial", "final", "tone")
 
 
 class _HelpFormatter(
@@ -143,7 +148,8 @@ def fit_encoder(
 
 def get_feature_embeddings(
     encoder: Pipeline,
-    wide: pandas.DataFrame
+    wide: pandas.DataFrame,
+    features: Sequence[str] = ("initial", "medial", "nucleus", "coda", "tone")
 ) -> dict[str, numpy.ndarray]:
     """Extract one dense embedding matrix for each aligned segment type.
 
@@ -153,6 +159,10 @@ def get_feature_embeddings(
         Fitted character vectorizer and embedding pipeline.
     wide : pandas.DataFrame
         Wide table transformed by ``encoder``.
+    features : Sequence[str], default=(
+        "initial", "medial", "nucleus", "coda", "tone"
+    )
+        Segment features to extract, one output per feature.
 
     Returns
     -------
@@ -169,7 +179,7 @@ def get_feature_embeddings(
     char_embeddings = encoder.transform(wide)
 
     output = {}
-    for feature in FEATURES:
+    for feature in features:
         column_indices = [
             i for i, name in enumerate(vectorizer.feature_names_in_)
             if str(name).endswith(f"_{feature}")
@@ -223,7 +233,8 @@ def map_clusters(
 
 def cluster_phone_distributions(
     data: pandas.DataFrame,
-    result: pandas.DataFrame
+    result: pandas.DataFrame,
+    features: Sequence[str] = ("initial", "medial", "nucleus", "coda", "tone")
 ) -> pandas.DataFrame:
     """Return the full phone distribution of each cluster.
 
@@ -244,6 +255,10 @@ def cluster_phone_distributions(
         Cluster identifiers indexed by character ID, with one
         ``<feature>_cluster`` column per segment type; characters
         without a cluster (marked with ``-1``) contribute no samples.
+    features : Sequence[str], default=(
+        "initial", "medial", "nucleus", "coda", "tone"
+    )
+        Segment features to aggregate, one group per feature.
 
     Returns
     -------
@@ -255,7 +270,7 @@ def cluster_phone_distributions(
     """
 
     rows = []
-    for feature in FEATURES:
+    for feature in features:
         clusters = result[f"{feature}_cluster"]
         phones = data[["did", "cid", feature]].rename(
             columns={feature: "phone"}
@@ -385,7 +400,8 @@ def assign_cluster_phones(
     ----------
     distributions : pandas.DataFrame
         Phone distributions as returned by
-        :func:`cluster_phone_distributions`.
+        :func:`cluster_phone_distributions`; the assigned features are
+        the distinct values of its ``feature`` index level.
     min_phone_proportion : float, default=0.1
         Minimum proportion of recorded samples covering a phone to be
         considered for assignment.
@@ -401,7 +417,8 @@ def assign_cluster_phones(
 
     assignments = {}
     totals = distributions.groupby(level=[0, 1])["total"].first()
-    for feature in FEATURES:
+    features = distributions.index.get_level_values("feature").unique()
+    for feature in features:
         keys = [key for key in totals.index if key[0] == feature]
         groups = {
             key: {
@@ -491,7 +508,9 @@ def apply_cluster_phones(
         Cluster identifiers indexed by character ID.
     phones : pandas.Series
         Phone or phoneme of each cluster as returned by
-        :func:`assign_cluster_phones` or :func:`merge_cluster_phonemes`.
+        :func:`assign_cluster_phones`, :func:`map_annotation_phones` or
+        :func:`merge_cluster_phonemes`; the added features are the
+        distinct values of its ``feature`` index level.
     suffix : str, default=""
         Suffix appended to the added column names (e.g. ``"_phoneme"``).
 
@@ -503,7 +522,7 @@ def apply_cluster_phones(
     """
 
     output = result.copy()
-    for feature in FEATURES:
+    for feature in phones.index.get_level_values("feature").unique():
         labels = phones.xs(feature, level="feature")
         output[f"{feature}{suffix}"] = output[f"{feature}_cluster"].map(
             labels
@@ -529,7 +548,8 @@ def map_annotation_phones(
         Cluster identifiers indexed by character ID, with one
         ``<feature>_cluster`` column per segment type.
     annotations : pandas.DataFrame
-        Manually assigned segment labels indexed by character ID.
+        Manually assigned segment labels indexed by character ID; the
+        assigned features are its label columns.
 
     Returns
     -------
@@ -538,7 +558,7 @@ def map_annotation_phones(
     """
 
     phones = {}
-    for feature in FEATURES:
+    for feature in annotations.columns:
         annotated = annotations[feature].reindex(result.index)
         clusters = result[f"{feature}_cluster"]
         mask = annotated.notna() & (clusters >= 0)
@@ -612,7 +632,8 @@ def merge_cluster_phonemes(
         without a cluster are marked with ``-1``.
     embeddings : dict[str, numpy.ndarray]
         Dense phone vectors of each character keyed by segment type,
-        as returned by :func:`cluster`.
+        as returned by :func:`cluster`; one phoneme group per key and
+        cluster.
     distributions : pandas.DataFrame
         Phone distributions of the kept clusters as returned by
         :func:`cluster_phone_distributions`; consulted only after the
@@ -634,11 +655,12 @@ def merge_cluster_phonemes(
         Phoneme of each cluster, indexed by feature and cluster.
     """
 
+    features = list(embeddings)
     feature_positions = {
         feature: numpy.flatnonzero(
             original[f"{feature}_cluster"].to_numpy() >= 0
         )
-        for feature in FEATURES
+        for feature in features
     }
     if not any(len(positions) for positions in feature_positions.values()):
         raise ValueError(
@@ -652,8 +674,8 @@ def merge_cluster_phonemes(
     # features; missing clusters in other features remain distinct
     # environment values
     environments = {}
-    for feature in FEATURES:
-        others = [f"{g}_cluster" for g in FEATURES if g != feature]
+    for feature in features:
+        others = [f"{g}_cluster" for g in features if g != feature]
         feature_original = original.iloc[feature_positions[feature]]
         counts = feature_original.groupby(
             [f"{feature}_cluster"] + others
@@ -692,8 +714,8 @@ def merge_cluster_phonemes(
         return cluster
 
     other_features = {
-        feature: [g for g in FEATURES if g != feature]
-        for feature in FEATURES
+        feature: [g for g in features if g != feature]
+        for feature in features
     }
 
     # unit phone vectors of the clustered characters per feature; the
@@ -797,7 +819,7 @@ def merge_cluster_phonemes(
     # first feasible pair is found.
     while True:
         best = None
-        for feature in FEATURES:
+        for feature in features:
             state = states[feature]
             active = numpy.flatnonzero(state["active"])
             if len(active) < 2:
@@ -846,7 +868,7 @@ def merge_cluster_phonemes(
 
     logger.info(
         "merging converged: %s phoneme groups",
-        {feature: len(states[feature]["members"]) for feature in FEATURES},
+        {feature: len(states[feature]["members"]) for feature in features},
     )
 
     # after the merging, claim each group's phoneme from the phone
@@ -854,7 +876,7 @@ def merge_cluster_phonemes(
     # is eligible only when it covers at least the same minimum number
     # of samples as the phone assignment
     labels = {}
-    for feature in FEATURES:
+    for feature in features:
         members = states[feature]["members"]
         sizes = original[f"{feature}_cluster"].value_counts()
         priority = sorted(
@@ -967,7 +989,8 @@ def predict_annotated_phonemes(
         Cluster identifiers indexed by character ID, with one
         ``<feature>_cluster`` column per segment type.
     annotations : pandas.DataFrame
-        Manually assigned segment labels indexed by character ID.
+        Manually assigned segment labels indexed by character ID; the
+        predicted features are its label columns.
 
     Returns
     -------
@@ -977,8 +1000,9 @@ def predict_annotated_phonemes(
     """
 
     output = result.copy()
-    cluster_columns = [f"{feature}_cluster" for feature in FEATURES]
-    for feature in FEATURES:
+    features = annotations.columns
+    cluster_columns = [f"{feature}_cluster" for feature in features]
+    for feature in features:
         known = annotations[feature].reindex(result.index)
         mask = known.notna()
         classifier = make_pipeline(
@@ -1029,7 +1053,9 @@ def covered_characters(
     Parameters
     ----------
     data : pandas.DataFrame
-        Long-form dialect data with ``did``, ``cid`` and segment columns.
+        Long-form dialect data with ``did``, ``cid`` and segment
+        columns; the segment features whose recorded values count as
+        data are its remaining columns.
     min_dialect_coverage : float
         Minimum proportion of dialects in which a character must have
         data.
@@ -1042,7 +1068,11 @@ def covered_characters(
 
     if not 0 <= min_dialect_coverage <= 1:
         raise ValueError("min_dialect_coverage must be between 0 and 1.")
-    segments = data[list(FEATURES)]
+    features = [
+        column for column in data.columns
+        if column not in ("did", "cid", "character")
+    ]
+    segments = data[features]
     recorded = data[(segments.notna() & (segments != "")).any(axis=1)]
     coverage = recorded.groupby("cid")["did"].nunique() / data[
         "did"
@@ -1158,9 +1188,11 @@ def cluster(
     Parameters
     ----------
     data : pandas.DataFrame
-        Long-form dialect data with ``did``, ``cid`` and segment columns;
-        characters without a character ID must have received their
-        written form as ID.
+        Long-form dialect data with ``did``, ``cid`` and segment
+        columns; characters without a character ID must have received
+        their written form as ID. The segment features to cluster are
+        the remaining data columns, one cluster assignment, tree and,
+        when available, annotation label column per feature.
     covered : pandas.Index
         Character IDs that participate in embedding fitting and
         clustering, as returned by :func:`covered_characters`.
@@ -1185,7 +1217,10 @@ def cluster(
         Cluster identifiers and, when available, mapped segment labels,
         indexed by character ID, together with the dense segment
         embeddings of each character keyed by segment type and the full
-        clustering tree of each feature as a node table.
+        clustering tree of each feature as a node table. The tree
+        records the clustering stage before the dissolution, so its
+        leaves keep the original cluster IDs while the result holds -1
+        for the dissolved characters until their assignment.
 
     Raises
     ------
@@ -1196,6 +1231,10 @@ def cluster(
 
     if min_cluster_size < 1:
         raise ValueError("min_cluster_size must be at least 1.")
+    features = [
+        column for column in data.columns
+        if column not in ("did", "cid", "character")
+    ]
 
     # Convert the long-form data to a wide character-by-dialect table
     # with one "<dialect>_<feature>" column per dialect and segment,
@@ -1205,7 +1244,7 @@ def cluster(
         valid,
         index="cid",
         columns="did",
-        values=list(FEATURES),
+        values=list(features),
         aggfunc=lambda values: " ".join(values.dropna()),
         fill_value=""
     )
@@ -1222,7 +1261,7 @@ def cluster(
     if annotations is not None:
         # annotated characters join the fitting and the clustering
         # whatever their dialect coverage is
-        columns = [f for f in FEATURES if f in annotations.columns]
+        columns = [f for f in features if f in annotations.columns]
         annotated = (
             annotations[columns]
             .notna()
@@ -1240,7 +1279,7 @@ def cluster(
     )
     encoder = fit_encoder(wide[fit_mask], embedding_size)
     logger.info("embedding fitted; computing feature embeddings")
-    feature_embeddings = get_feature_embeddings(encoder, wide)
+    feature_embeddings = get_feature_embeddings(encoder, wide, features)
 
     result = pandas.DataFrame(index=wide.index)
     fit_array = fit_mask.to_numpy()
@@ -1271,10 +1310,6 @@ def cluster(
             compute_distances=True
         ).fit(values[fit_array])
         cluster_ids = clusterer.labels_
-        trees[feature] = hierarchy_tree(
-            clusterer.children_, clusterer.distances_,
-            characters.reindex(wide.index[fit_array]), cluster_ids
-        )
         if len(set(cluster_ids)) > max_clusters:
             # too many clusters; re-cluster into the maximum number
             logger.info(
@@ -1290,13 +1325,17 @@ def cluster(
                 compute_distances=True
             ).fit(values[fit_array])
             cluster_ids = clusterer.labels_
-            trees[feature] = hierarchy_tree(
-                clusterer.children_, clusterer.distances_,
-                characters.reindex(wide.index[fit_array]), cluster_ids
-            )
         logger.info(
             "%s: %d clusters at cosine distance %.2f",
             feature, len(set(cluster_ids)), max_cluster_distance
+        )
+        # export the full linkage tree of the clustering stage; the
+        # result holds the dissolved characters with -1 until their
+        # assignment, so a tree cluster missing from the result marks a
+        # dissolved cluster
+        trees[feature] = hierarchy_tree(
+            clusterer.children_, clusterer.distances_,
+            characters.reindex(wide.index[fit_array]), cluster_ids
         )
 
         known_mask = None
@@ -1436,9 +1475,12 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
     reconstruction_file = os.path.abspath(args.reconstruction_file)
     clusters_file = os.path.abspath(args.clusters_file)
     cluster_phones_file = os.path.abspath(args.cluster_phones_file)
+    features = list(args.features)
+    # the tree of each feature is written to
+    # "<tree-file-prefix><feature>.csv"
     tree_files = {
-        feature: os.path.abspath(getattr(args, f"{feature}_tree_file"))
-        for feature in FEATURES
+        feature: os.path.abspath(f"{args.tree_file_prefix}{feature}.csv")
+        for feature in features
     }
     logger.info(
         "dataset=%s dialects=%d", args.dataset, len(args.dialects)
@@ -1453,17 +1495,23 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
     selected = dataset.select(dialect_ids)
     has_character_ids = True
     try:
-        data = selected[["did", "cid", "character", *FEATURES]]
+        data = selected[["did", "cid", "character", *features]]
     except KeyError:
         try:
-            data = selected[["did", "cid", *FEATURES]]
+            data = selected[["did", "cid", *features]]
         except KeyError:
             has_character_ids = False
-            data = selected[["did", "character", *FEATURES]]
+            data = selected[["did", "character", *features]]
     if not has_character_ids:
         # without character IDs, characters act as their own IDs
         data = data.assign(cid=data["character"])
     annotations = load_annotations(args.annotation_file)
+    if annotations is not None:
+        # the label columns of the selected features are derived from
+        # the annotation columns downstream; keep only the feature ones
+        annotations = annotations[
+            [c for c in features if c in annotations.columns]
+        ]
     covered = covered_characters(data, args.min_dialect_coverage)
     logger.info(
         "covering %d of %d characters at dialect coverage >= %.2f",
@@ -1477,7 +1525,7 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
         embedding_size=args.embedding_size,
         min_cluster_size=args.min_cluster_size,
         max_cluster_distance=args.max_cluster_distance,
-        max_clusters=args.max_clusters
+        max_clusters=args.max_clusters,
     )
     for feature, tree in trees.items():
         tree_file = tree_files[feature]
@@ -1499,21 +1547,26 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
         # assign cluster phones, merge them into phonemes and propagate
         # both to characters
         covered_data = data[data["cid"].isin(covered)]
-        distributions = cluster_phone_distributions(covered_data, result)
+        distributions = cluster_phone_distributions(
+            covered_data, result, features
+        )
         assignments = assign_cluster_phones(
             distributions, args.min_phone_proportion
         )
         logger.info("assigned phones to %d clusters", len(assignments))
         phonemes = merge_cluster_phonemes(
             result, feature_embeddings, distributions,
-            args.max_merge_tolerance, args.max_merge_distance,
-            args.min_phone_proportion
+            max_merge_tolerance=args.max_merge_tolerance,
+            max_merge_distance=args.max_merge_distance,
+            min_phone_proportion=args.min_phone_proportion,
         )
         # characters without a cluster are assigned to clusters and
         # inherit their phones and phonemes after the merging
         result = assign_unclustered_characters(result, feature_embeddings)
         result = apply_cluster_phones(result, assignments)
-        result = apply_cluster_phones(result, phonemes, suffix="_phoneme")
+        result = apply_cluster_phones(
+            result, phonemes, suffix="_phoneme"
+        )
         cluster_output = summarize_cluster_phones(
             distributions, args.min_phone_proportion
         ).reset_index()
@@ -1582,7 +1635,7 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
         },
     )
     print("Reconstruction summary:")
-    for feature in FEATURES:
+    for feature in features:
         print(
             f"{feature}: {result[feature + '_cluster'].nunique()} clusters / "
             f"{result[feature + '_phoneme'].nunique()} phonemes"
@@ -1591,7 +1644,10 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
-def extract_tree_rules(classifier: Pipeline) -> list[dict]:
+def extract_tree_rules(
+    classifier: Pipeline,
+    features: Sequence[str] = ("initial", "medial", "nucleus", "coda", "tone")
+) -> list[dict]:
     """Convert a trained one-hot decision tree into readable rules.
 
     Every root-to-leaf path of the tree becomes one rule: the
@@ -1613,6 +1669,11 @@ def extract_tree_rules(classifier: Pipeline) -> list[dict]:
     ----------
     classifier : sklearn.pipeline.Pipeline
         A fitted pipeline of a one-hot encoder and a decision tree.
+    features : Sequence[str], default=(
+        "initial", "medial", "nucleus", "coda", "tone"
+    )
+        Segment features the one-hot encoder was fitted on, in the
+        order of its ``categories_``.
 
     Returns
     -------
@@ -1629,7 +1690,7 @@ def extract_tree_rules(classifier: Pipeline) -> list[dict]:
     classes = estimator.classes_
     columns = [
         (feature, str(category))
-        for feature, categories in zip(FEATURES, onehot.categories_)
+        for feature, categories in zip(features, onehot.categories_)
         for category in categories
     ]
 
@@ -1652,7 +1713,7 @@ def extract_tree_rules(classifier: Pipeline) -> list[dict]:
             if positives:
                 selected = positives
             else:
-                index = FEATURES.index(feature)
+                index = features.index(feature)
                 negatives = {p[1:] for p in parts}
                 remaining = sorted(
                     set(onehot.categories_[index]) - negatives
@@ -1704,7 +1765,8 @@ def extract_tree_rules(classifier: Pipeline) -> list[dict]:
 
 def train_pronunciation_rules(
     reconstruction: pandas.DataFrame,
-    samples: pandas.DataFrame
+    samples: pandas.DataFrame,
+    features: Sequence[str] = ("initial", "medial", "nucleus", "coda", "tone")
 ) -> tuple[dict[str, list], dict[str, Pipeline | None]]:
     """Train the pronunciation rules of one descendant dialect.
 
@@ -1723,6 +1785,12 @@ def train_pronunciation_rules(
     samples : pandas.DataFrame
         Long-form phones of the dialect; the ``cid`` column maps each
         phone to its character.
+    features : Sequence[str], default=(
+        "initial", "medial", "nucleus", "coda", "tone"
+    )
+        Segment features to train, one rule set and classifier per
+        feature; the reconstruction and the samples must provide one
+        column per feature.
 
     Returns
     -------
@@ -1735,7 +1803,7 @@ def train_pronunciation_rules(
         twice and the rules reduce to a single majority phone.
     """
 
-    phoneme_columns = [f"{feature}_phoneme" for feature in FEATURES]
+    phoneme_columns = [f"{feature}_phoneme" for feature in features]
 
     # the reconstructed phonemes of every recorded phone; a character
     # with several phones repeats once per phone
@@ -1745,7 +1813,7 @@ def train_pronunciation_rules(
     rules = {}
     classifiers: dict[str, Pipeline | None] = {}
 
-    for feature in FEATURES:
+    for feature in features:
         mask = (
             samples[feature].notna().to_numpy()
             & rows[phoneme_columns].notna().all(axis=1).to_numpy()
@@ -1815,7 +1883,7 @@ def train_pronunciation_rules(
                     min_samples_leaf=2, **parameters
                 ),
             ).fit(x_fit, y_fit)
-            rules[feature] = extract_tree_rules(classifier)
+            rules[feature] = extract_tree_rules(classifier, features)
             classifiers[feature] = classifier
             supports = sorted(rule["support"] for rule in rules[feature])
             logger.info(
@@ -1839,7 +1907,8 @@ def train_pronunciation_rules(
 
 def inference(
     reconstruction: pandas.DataFrame,
-    samples: pandas.DataFrame
+    samples: pandas.DataFrame,
+    features: Sequence[str] = ("initial", "medial", "nucleus", "coda", "tone")
 ) -> tuple[list[dict], pandas.DataFrame]:
     """Infer the pronunciation rules and predict the phones.
 
@@ -1858,6 +1927,11 @@ def inference(
     samples : pandas.DataFrame
         Long-form phones of the training dialect; the ``cid`` column
         maps each phone to its character.
+    features : Sequence[str], default=(
+        "initial", "medial", "nucleus", "coda", "tone"
+    )
+        Segment features to infer, one rule set and prediction column
+        per feature.
 
     Returns
     -------
@@ -1870,13 +1944,15 @@ def inference(
         NaN.
     """
 
-    rules, classifiers = train_pronunciation_rules(reconstruction, samples)
-    phoneme_columns = [f"{feature}_phoneme" for feature in FEATURES]
+    rules, classifiers = train_pronunciation_rules(
+        reconstruction, samples, features
+    )
+    phoneme_columns = [f"{feature}_phoneme" for feature in features]
     valid = reconstruction[phoneme_columns].notna().all(axis=1)
     predicted = pandas.DataFrame(
-        index=reconstruction.index, columns=FEATURES, dtype=object
+        index=reconstruction.index, columns=features, dtype=object
     )
-    for feature in FEATURES:
+    for feature in features:
         classifier = classifiers[feature]
         if classifier is None:
             predicted[feature] = rules[feature][0]["phone"]
@@ -1921,8 +1997,9 @@ def inference_cmd(args: argparse.Namespace) -> int:
     # absolute output paths, so the logs hold absolute paths too
     rules_file = os.path.abspath(args.rules_file)
     predictions_file = os.path.abspath(args.predictions_file)
+    features = list(args.features)
     reconstruction = pandas.read_csv(
-        args.reconstruction_file, index_col="cid"
+        args.reconstruction_file, index_col="cid", dtype={"cid": str}
     )
     dataset = datasets.get(args.dataset)
     dialect_ids = select_dialects(dataset, args.dialects)
@@ -1942,12 +2019,12 @@ def inference_cmd(args: argparse.Namespace) -> int:
         # several phones contributes one row per phone
         dialect = dataset.select([did])
         try:
-            samples = dialect[["cid", *FEATURES]]
+            samples = dialect[["cid", *features]]
         except KeyError:
             # datasets without character IDs use the written form;
             # unattested written forms (e.g. the placeholder □) have no
             # character ID and cannot be predicted
-            samples = dialect[["character", *FEATURES]] \
+            samples = dialect[["character", *features]] \
                 .rename(columns={"character": "cid"})
         # phones without a character cannot be aligned with the
         # reconstruction and are not predictable
@@ -1958,24 +2035,24 @@ def inference_cmd(args: argparse.Namespace) -> int:
         except KeyError:
             pass
 
-        rules, predicted = inference(reconstruction, samples)
+        rules, predicted = inference(reconstruction, samples, features)
         rule_table.append({
             "did": did,
             "name": names.loc[did],
-            **{feature: len(rules[feature]) for feature in FEATURES},
+            **{feature: len(rules[feature]) for feature in features},
         })
         logger.info(
             "%s: %d phones, %d rules",
             did,
             len(samples),
-            sum(len(rules[feature]) for feature in FEATURES),
+            sum(len(rules[feature]) for feature in features),
         )
 
         # one block of rules per dialect, with leading did and feature
-        # columns marking the dialect and the initial, final and tone
-        # rules; the condition columns hold the branch decisions on the
+        # columns marking the dialect and the rule of each feature; the
+        # condition columns hold the branch decisions on the
         # reconstructed phonemes
-        for feature in FEATURES:
+        for feature in features:
             frame = pandas.DataFrame({
                 f"reconstructed_{reconstructed_feature}": [
                     rule["conditions"].get(
@@ -1983,7 +2060,7 @@ def inference_cmd(args: argparse.Namespace) -> int:
                     )
                     for rule in rules[feature]
                 ]
-                for reconstructed_feature in FEATURES
+                for reconstructed_feature in features
             })
             frame.insert(0, "feature", feature)
             frame.insert(0, "did", did)
@@ -2014,29 +2091,25 @@ def inference_cmd(args: argparse.Namespace) -> int:
             "name": names.loc[did],
             "cid": samples["cid"].to_numpy(),
             "character": characters.to_numpy(),
-            "initial": samples["initial"].to_numpy(),
-            "final": samples["final"].to_numpy(),
-            "tone": samples["tone"].to_numpy(),
+            **{feature: samples[feature].to_numpy() for feature in features},
             "note": notes,
-            "reconstructed_initial": reconstructed[
-                "initial_phoneme"
-            ].to_numpy(),
-            "reconstructed_final": reconstructed[
-                "final_phoneme"
-            ].to_numpy(),
-            "reconstructed_tone": reconstructed[
-                "tone_phoneme"
-            ].to_numpy(),
-            "predicted_initial": predicted_rows["initial"].to_numpy(),
-            "predicted_final": predicted_rows["final"].to_numpy(),
-            "predicted_tone": predicted_rows["tone"].to_numpy(),
+            **{
+                f"reconstructed_{feature}": reconstructed[
+                    f"{feature}_phoneme"
+                ].to_numpy()
+                for feature in features
+            },
+            **{
+                f"predicted_{feature}": predicted_rows[feature].to_numpy()
+                for feature in features
+            },
         })
         predictions.append(frame)
 
         # report the accuracy against the recorded phones
         accuracy = {"did": did, "name": names.loc[did]}
 
-        for feature in FEATURES:
+        for feature in features:
             mask = (
                 samples[feature].notna().to_numpy()
                 & predicted_rows[feature].notna().to_numpy()
@@ -2113,7 +2186,9 @@ def reconstruct(
     data : pandas.DataFrame
         Long-form dialect data with ``did``, ``cid`` and segment
         columns; characters without a character ID must have received
-        their written form as ID.
+        their written form as ID. The reconstructed segment features
+        are the remaining data columns, one cluster, phone and phoneme
+        column per feature in the result.
     covered : pandas.Index
         Character IDs that participate in embedding fitting and
         clustering, as returned by :func:`covered_characters`.
@@ -2141,23 +2216,31 @@ def reconstruct(
         by character ID.
     """
 
+    features = [
+        column for column in data.columns
+        if column not in ("did", "cid", "character")
+    ]
     result, feature_embeddings, _ = cluster(
         data,
         covered,
         embedding_size=embedding_size,
         min_cluster_size=min_cluster_size,
         max_cluster_distance=max_cluster_distance,
-        max_clusters=max_clusters
+        max_clusters=max_clusters,
     )
     covered_data = data[data["cid"].isin(covered)]
-    distributions = cluster_phone_distributions(covered_data, result)
+    distributions = cluster_phone_distributions(
+        covered_data, result, features
+    )
     assignments = assign_cluster_phones(
         distributions, min_phone_proportion
     )
     logger.info("assigned phones to %d clusters", len(assignments))
     phonemes = merge_cluster_phonemes(
         result, feature_embeddings, distributions,
-        max_merge_tolerance, max_merge_distance, min_phone_proportion
+        max_merge_tolerance=max_merge_tolerance,
+        max_merge_distance=max_merge_distance,
+        min_phone_proportion=min_phone_proportion,
     )
     # characters without a cluster are assigned to clusters and inherit
     # their phones and phonemes after the merging
@@ -2206,6 +2289,7 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    features = list(args.features)
     dataset = datasets.get(args.dataset)
     if args.dialects:
         pool = list(select_dialects(dataset, args.dialects))
@@ -2219,13 +2303,13 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
     selected = dataset.select(pool)
     has_character_ids = True
     try:
-        data = selected[["did", "cid", "character", *FEATURES]]
+        data = selected[["did", "cid", "character", *features]]
     except KeyError:
         try:
-            data = selected[["did", "cid", *FEATURES]]
+            data = selected[["did", "cid", *features]]
         except KeyError:
             has_character_ids = False
-            data = selected[["did", "character", *FEATURES]]
+            data = selected[["did", "character", *features]]
     if not has_character_ids:
         # without character IDs, characters act as their own IDs
         data = data.assign(cid=data["character"])
@@ -2318,11 +2402,11 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
             max_merge_distance=args.max_merge_distance,
         )
         cluster_count = {"trial": trial}
-        for feature in FEATURES:
+        for feature in features:
             cluster_count[f"{feature}_clusters"] = reconstruction[
                 f"{feature}_cluster"
             ].nunique()
-        for feature in FEATURES:
+        for feature in features:
             cluster_count[f"{feature}_phonemes"] = reconstruction[
                 f"{feature}_phoneme"
             ].nunique()
@@ -2336,10 +2420,10 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
             samples = data[data["did"] == did]
             train_rows = samples[samples["cid"].isin(train_characters)]
             test_rows = samples[samples["cid"].isin(test_characters)]
-            _, predicted = inference(reconstruction, train_rows)
+            _, predicted = inference(reconstruction, train_rows, features)
             predicted_rows = predicted.reindex(test_rows["cid"].to_numpy())
             row = {"trial": trial, "did": did}
-            for feature in FEATURES:
+            for feature in features:
                 mask = (
                     predicted_rows[feature].notna().to_numpy()
                     & test_rows[feature].notna().to_numpy()
@@ -2364,16 +2448,16 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
                 did,
                 {
                     feature: f"{row[feature]:.4f}"
-                    for feature in FEATURES
+                    for feature in features
                 },
             )
 
     # the mean and the standard deviation over all trial and dialect
     # accuracies
     accuracies = pandas.DataFrame(rows)
-    accuracy_summary = accuracies.groupby("trial")[list(FEATURES)].mean()
-    accuracy_summary.loc["mean"] = accuracies[list(FEATURES)].mean()
-    accuracy_summary.loc["std"] = accuracies[list(FEATURES)].std()
+    accuracy_summary = accuracies.groupby("trial")[features].mean()
+    accuracy_summary.loc["mean"] = accuracies[features].mean()
+    accuracy_summary.loc["std"] = accuracies[features].std()
     accuracy_summary.columns.name = "feature"
     cluster_summary = pandas.DataFrame(cluster_counts).set_index("trial")
     cluster_summary.loc["mean"] = cluster_summary.mean()
@@ -2445,6 +2529,16 @@ def build_parser(config: dict | None = None) -> argparse.ArgumentParser:
         required=False,
         help="Dialect IDs to use; all selected dialect data are used."
     )
+    common_parent.add_argument(
+        "--features",
+        nargs="+",
+        default=["initial", "medial", "nucleus", "coda", "tone"],
+        help=(
+            "Segment features to align and reconstruct, one column per "
+            "feature in the dialect data; defaults to the five segment "
+            "features."
+        )
+    )
 
     reconstruct_parent = argparse.ArgumentParser(
         add_help=False,
@@ -2455,11 +2549,11 @@ def build_parser(config: dict | None = None) -> argparse.ArgumentParser:
         default=None,
         help=(
             "CSV file of manually assigned segment labels with a "
-            "``cid`` (or ``character``) index column and one "
-            "``initial``, ``final`` and ``tone`` label column; "
-            "labels may be partly empty, and unannotated features "
-            "are derived from data. Used by reconstruct and ignored "
-            "by evaluate."
+            "``cid`` (or ``character``) index column and one label "
+            "column per feature (the selected features by default); "
+            "labels may be partly empty, and unannotated features are "
+            "derived from data. Used by reconstruct and ignored by "
+            "evaluate."
         )
     )
     reconstruct_parent.add_argument(
@@ -2550,8 +2644,8 @@ def build_parser(config: dict | None = None) -> argparse.ArgumentParser:
         description=(
             "Reconstruct proto-language phonemes from the selected dialects "
             "by clustering their pronunciations. The pipeline learns "
-            "character and segment embeddings, clusters initials, finals "
-            "and tones, assigns phones to clusters, and merges complementary "
+            "character and segment embeddings, clusters the selected "
+            "features, assigns phones to clusters, and merges complementary "
             "clusters into phonemes. It writes character-level assignments, "
             "cluster summaries and clustering trees to the selected files."
         ),
@@ -2573,12 +2667,15 @@ def build_parser(config: dict | None = None) -> argparse.ArgumentParser:
         default="cluster_phones.csv",
         help="Cluster phone distributions CSV output file.",
     )
-    for feature in FEATURES:
-        reconstruct_parser.add_argument(
-            f"--{feature}-tree-file",
-            default=f"{feature}_tree.csv",
-            help=f"{feature.capitalize()} clustering tree CSV output file.",
+    reconstruct_parser.add_argument(
+        "--tree-file-prefix",
+        default="tree_",
+        help=(
+            "Prefix of the clustering tree CSV output files; the tree "
+            "of each feature is written to "
+            "``<tree-file-prefix><feature>.csv``."
         )
+    )
 
     inference_parser = subparsers.add_parser(
         "inference",
