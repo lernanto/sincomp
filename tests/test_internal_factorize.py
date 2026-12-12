@@ -5,7 +5,9 @@
 The tests verify the ALS half-steps ``solve_embeddings`` and
 ``solve_components`` against analytically constructed factorizations,
 and the shapes, the reproducibility, the input validation and the
-masked objective of the ``factorize`` entry point.
+masked objective of the ``factorize`` entry point. The factorizations
+run over five feature blocks with the vocabularies of the initial,
+medial, nucleus, coda and tone, the five pronunciation features.
 """
 
 __author__ = "黄艺华 <lernanto@foxmail.com>"
@@ -20,6 +22,11 @@ from sincomp._internal.factorize import (
     solve_components,
     solve_embeddings,
 )
+
+
+# the vocabularies of the five pronunciation features, one block per
+# feature: initial, medial, nucleus, coda and tone
+FEATURE_VOCABULARIES = [4, 3, 5, 2, 4]
 
 
 def make_blocks(values, n_samples, n_components, seed=0, binarize=True):
@@ -54,7 +61,7 @@ class TestSolveEmbeddings(unittest.TestCase):
         # with every cell observed and no regularization, the solve
         # reproduces the sample embeddings that generated the targets
         blocks, mask, embeddings, components = make_blocks(
-            [4, 5], 20, 3, binarize=False
+            FEATURE_VOCABULARIES, 20, 3, binarize=False
         )
         solved = solve_embeddings(blocks, mask, components, 0.0)
         numpy.testing.assert_allclose(solved, embeddings, atol=1e-6)
@@ -63,10 +70,14 @@ class TestSolveEmbeddings(unittest.TestCase):
         # a masked-out block contributes neither its product matrix nor
         # its targets: solving only against the observed block still
         # returns finite embeddings of the right shape
-        blocks, _, _, components = make_blocks([4, 5], 20, 3)
-        mask = numpy.ones((20, 2), dtype=bool)
+        blocks, _, _, components = make_blocks(
+            FEATURE_VOCABULARIES, 20, 3
+        )
+        mask = numpy.ones((20, 5), dtype=bool)
         mask[:, 1] = False
-        blocks = [blocks[0], scipy.sparse.csr_matrix((20, 5))]
+        blocks[1] = scipy.sparse.csr_matrix(
+            (20, FEATURE_VOCABULARIES[1])
+        )
 
         solved = solve_embeddings(blocks, mask, components, 1.0)
         self.assertEqual(solved.shape, (20, 3))
@@ -81,44 +92,52 @@ class TestSolveComponents(unittest.TestCase):
         # reproduces the feature-value embeddings that generated the
         # targets
         blocks, mask, embeddings, components = make_blocks(
-            [4, 5], 20, 3, binarize=False
+            FEATURE_VOCABULARIES, 20, 3, binarize=False
         )
         solved = solve_components(blocks, mask, embeddings, 0.0)
-        self.assertEqual(len(solved), 2)
+        self.assertEqual(len(solved), 5)
         for got, expect in zip(solved, components):
             numpy.testing.assert_allclose(got, expect, atol=1e-6)
 
     def test_unobserved_block_solves_to_zero(self):
         # a block with no observed sample solves its regularized system
         # to zero components
-        blocks, _, embeddings, _ = make_blocks([4], 20, 3)
-        empty = scipy.sparse.csr_matrix((20, 4))
-        mask = numpy.ones((20, 2), dtype=bool)
+        blocks, _, embeddings, _ = make_blocks(
+            FEATURE_VOCABULARIES, 20, 3
+        )
+        blocks[1] = scipy.sparse.csr_matrix(
+            (20, FEATURE_VOCABULARIES[1])
+        )
+        mask = numpy.ones((20, 5), dtype=bool)
         mask[:, 1] = False
 
-        solved = solve_components(
-            [blocks[0], empty], mask, embeddings, 1.0
+        solved = solve_components(blocks, mask, embeddings, 1.0)
+        numpy.testing.assert_array_equal(
+            solved[1], numpy.zeros((3, FEATURE_VOCABULARIES[1]))
         )
-        numpy.testing.assert_array_equal(solved[1], numpy.zeros((3, 4)))
 
 
 class TestFactorize(unittest.TestCase):
     """Test the masked ALS factorization entry point."""
 
     def test_returns_embeddings_components_and_iterations(self):
-        blocks, _, _, _ = make_blocks([4, 5, 3], 30, 128, seed=1)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 30, 128, seed=1
+        )
         emb, comps, n_iter = als(
             blocks, n_components=8, max_iter=5, random_state=0
         )
 
         self.assertEqual(emb.shape, (30, 8))
-        self.assertEqual(comps.shape, (8, 12))
+        self.assertEqual(comps.shape, (8, sum(FEATURE_VOCABULARIES)))
         self.assertGreaterEqual(n_iter, 1)
         self.assertTrue(numpy.isfinite(emb).all())
         self.assertTrue(numpy.isfinite(comps).all())
 
     def test_reproducible_with_random_state(self):
-        blocks, _, _, _ = make_blocks([4, 5], 30, 128, seed=1)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 30, 128, seed=1
+        )
         first = als(blocks, n_components=8, max_iter=3, random_state=0)
         second = als(blocks, n_components=8, max_iter=3, random_state=0)
 
@@ -129,7 +148,9 @@ class TestFactorize(unittest.TestCase):
     def test_fit_reduces_masked_error(self):
         # the ALS iterations decrease the masked prediction error of
         # the observed cells below a random initialization
-        blocks, _, _, _ = make_blocks([4, 5], 30, 3, seed=2)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 30, 3, seed=2
+        )
 
         def masked_rmse(emb, comps_matrix):
             # comps_matrix holds the value embeddings of the blocks
@@ -156,7 +177,9 @@ class TestFactorize(unittest.TestCase):
     def test_two_stage_training_covers_all_samples(self):
         # with coverage thresholds forcing a first-stage prefix, the
         # second stage still assigns embeddings to every sample
-        blocks, _, _, _ = make_blocks([4, 5], 30, 128, seed=3)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 30, 128, seed=3
+        )
         emb, _, _ = als(
             blocks,
             n_components=8,
@@ -173,7 +196,9 @@ class TestFactorize(unittest.TestCase):
     def test_missing_cells_receive_embeddings(self):
         # cells whose block row is empty are missing: they never
         # contribute to the loss but still receive a finite embedding
-        blocks, _, _, _ = make_blocks([4, 5], 30, 128, seed=4)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 30, 128, seed=4
+        )
         blocks[0][5, :] = 0
         emb, _, _ = als(blocks, n_components=8, max_iter=3, random_state=0)
         self.assertTrue(numpy.isfinite(emb[5]).all())
@@ -183,13 +208,17 @@ class TestFactorize(unittest.TestCase):
             als([])
 
     def test_empty_block_raises(self):
-        blocks, _, _, _ = make_blocks([4, 5], 10, 8)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 10, 8
+        )
         blocks[1] = scipy.sparse.csr_matrix((10, 0))
         with self.assertRaises(ValueError):
             als(blocks)
 
     def test_no_observed_cell_raises(self):
-        blocks, _, _, _ = make_blocks([4, 5], 10, 8)
+        blocks, _, _, _ = make_blocks(
+            FEATURE_VOCABULARIES, 10, 8
+        )
         blocks = [
             scipy.sparse.csr_matrix((10, b.shape[1])) for b in blocks
         ]

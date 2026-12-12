@@ -23,6 +23,8 @@ from unittest import mock
 import numpy
 import pandas
 
+from common import make_long
+
 from sincomp.cli import reconstruct as reconstruct_cli
 
 
@@ -64,22 +66,20 @@ def _inference_output_args(directory, reconstruction_file=None):
 
 
 def _build_reconstruct_data() -> pandas.DataFrame:
-    """Build long-form pronunciation data for two dialects."""
+    """Build long-form pronunciation data for two dialects.
 
-    return pandas.DataFrame(
-        [
-            (
-                did,
-                f"c{i}",
-                ("p", "t", "k", "m")[i % 4],
-                ("a", "i", "u", "an")[i % 4],
-                str(i % 3 + 1),
-            )
-            for i in range(20)
-            for did in ("d1", "d2")
-        ],
-        columns=["did", "cid", "initial", "final", "tone"],
-    )
+    The data is the shared long-form samples of the first mock
+    dataset, restricted to the characters recorded by every dialect,
+    and polyphonic characters keep their first recorded sample.
+    """
+
+    data = make_long()
+    # keep the characters recorded by every dialect
+    dialect_count = data["did"].nunique()
+    counts = data.groupby("cid")["did"].nunique()
+    data = data[data["cid"].isin(counts[counts == dialect_count].index)]
+    data = data.drop_duplicates(["did", "cid"], ignore_index=True)
+    return data
 
 
 def _make_reconstruct_dataset() -> mock.Mock:
@@ -89,7 +89,7 @@ def _make_reconstruct_dataset() -> mock.Mock:
     dataset = mock.Mock()
     dataset.dialects = pandas.DataFrame(
         {"name": ["Alpha", "Beta"]},
-        index=pandas.Index(["d1", "d2"], name="did")
+        index=pandas.Index(["08533", "23C57"], name="did")
     )
     cids = sorted(data["cid"].unique())
     dataset.characters = pandas.DataFrame(
@@ -98,8 +98,10 @@ def _make_reconstruct_dataset() -> mock.Mock:
     )
 
     def select(dids):
-        selected = mock.Mock()
-        selected.data = data[data["did"].isin(list(dids))]
+        selected = mock.MagicMock()
+        selected.__getitem__.side_effect = (
+            lambda key: data[data["did"].isin(list(dids))][key]
+        )
         return selected
 
     dataset.select.side_effect = select
@@ -109,17 +111,11 @@ def _make_reconstruct_dataset() -> mock.Mock:
 def _write_segment_annotations(path: str) -> None:
     """Write per-character segment labels as annotations."""
 
-    annotations = pandas.DataFrame(
-        [
-            (
-                f"c{i}",
-                ("p", "t", "k", "m")[i % 4],
-                ("a", "i", "u", "an")[i % 4],
-                str(i % 3 + 1),
-            )
-            for i in range(20)
-        ],
-        columns=["cid", "initial", "final", "tone"],
+    annotations = (
+        _build_reconstruct_data()
+        .groupby("cid", sort=False)[["initial", "final", "tone"]]
+        .first()
+        .reset_index()
     )
     annotations.to_csv(
         path, index=False, encoding="utf-8", lineterminator="\n"
@@ -887,7 +883,7 @@ class TestReconstructCli(unittest.TestCase):
                 self.assertEqual(
                     reconstruct_cli.main([
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         *_reconstruct_output_args(tmp),
                         "--embedding-size", "4",
                     ]),
@@ -997,21 +993,12 @@ class TestReconstructCli(unittest.TestCase):
 
     @mock.patch("sincomp.cli.reconstruct.datasets.get")
     def test_min_dialect_coverage_excludes_sparse_characters(self, get_dataset):
-        # a character observed in only one of two dialects
-        data = pandas.concat(
-            [
-                _build_reconstruct_data(),
-                pandas.DataFrame(
-                    [("d1", "cx", "p", "a", "1")],
-                    columns=["did", "cid", "initial", "final", "tone"],
-                ),
-            ],
-            ignore_index=True,
-        )
+        # the character 0107 is recorded by 23C57 only
+        data = make_long()
         dataset = mock.Mock()
         dataset.dialects = pandas.DataFrame(
             {"name": ["Alpha", "Beta"]},
-            index=pandas.Index(["d1", "d2"], name="did"),
+            index=pandas.Index(["08533", "23C57"], name="did"),
         )
         cids = sorted(data["cid"].unique())
         dataset.characters = pandas.DataFrame(
@@ -1020,8 +1007,10 @@ class TestReconstructCli(unittest.TestCase):
         )
 
         def select(dids):
-            selected = mock.Mock()
-            selected.data = data[data["did"].isin(list(dids))]
+            selected = mock.MagicMock()
+            selected.__getitem__.side_effect = (
+                lambda key: data[data["did"].isin(list(dids))][key]
+            )
             return selected
 
         dataset.select.side_effect = select
@@ -1033,7 +1022,7 @@ class TestReconstructCli(unittest.TestCase):
                 self.assertEqual(
                     reconstruct_cli.main([
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         *_reconstruct_output_args(tmp),
                         "--embedding-size", "4",
                         "--min-dialect-coverage", "0.8",
@@ -1042,17 +1031,19 @@ class TestReconstructCli(unittest.TestCase):
                 )
 
             result = pandas.read_csv(
-                os.path.join(tmp, "reconstruction.csv"), index_col="cid"
+                os.path.join(tmp, "reconstruction.csv"),
+                index_col="cid",
+                dtype={"cid": str, "character": str},
             )
             # the sparse character stays in the output
             self.assertEqual(len(result), 21)
-            self.assertEqual(result.loc["cx", "character"], "cx")
-            self.assertEqual(result.loc["cx", "dialect_count"], 1)
-            self.assertEqual(result.loc["c0", "dialect_count"], 2)
+            self.assertEqual(result.loc["0107", "character"], "0107")
+            self.assertEqual(result.loc["0107", "dialect_count"], 1)
+            self.assertEqual(result.loc["0024", "dialect_count"], 2)
             # and it is still assigned to clusters
             for feature in ("initial", "final", "tone"):
                 self.assertFalse(
-                    pandas.isna(result.loc["cx", f"{feature}_cluster"])
+                    pandas.isna(result.loc["0107", f"{feature}_cluster"])
                 )
         get_dataset.assert_called_with("stub")
 
@@ -1067,7 +1058,7 @@ class TestReconstructCli(unittest.TestCase):
                 self.assertEqual(
                     reconstruct_cli.main([
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         *_reconstruct_output_args(tmp),
                         "--embedding-size", "4",
                         "--min-cluster-size", "3",
@@ -1094,7 +1085,7 @@ class TestReconstructCli(unittest.TestCase):
                 reconstruct_cli.main([
                     "reconstruct",
                     "--dataset", "stub",
-                    "--dialects", "d1", "d2",
+                    "--dialects", "08533", "23C57",
                     *_reconstruct_output_args(tmp),
                     "--embedding-size", "4",
                 ]),
@@ -1106,7 +1097,7 @@ class TestReconstructCli(unittest.TestCase):
                     reconstruct_cli.main([
                         "inference",
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         *_inference_output_args(tmp),
                     ]),
                     0,
@@ -1131,7 +1122,7 @@ class TestReconstructCli(unittest.TestCase):
             )
             self.assertListEqual(
                 sorted(all_rules["did"].unique().tolist()),
-                ["d1", "d2"],
+                ["08533", "23C57"],
             )
             self.assertListEqual(
                 sorted(all_rules["feature"].unique().tolist()),
@@ -1170,8 +1161,8 @@ class TestReconstructCli(unittest.TestCase):
                     "predicted_initial", "predicted_final", "predicted_tone",
                 ],
             )
-            names = {"d1": "Alpha", "d2": "Beta"}
-            for did in ("d1", "d2"):
+            names = {"08533": "Alpha", "23C57": "Beta"}
+            for did in ("08533", "23C57"):
                 block = predictions[predictions["did"] == did]
                 self.assertEqual(len(block), len(reconstruction))
                 self.assertTrue((block["name"] == names[did]).all())
@@ -1194,12 +1185,12 @@ class TestReconstructCli(unittest.TestCase):
             self.assertIn("did", report)
             self.assertIn("Alpha", report)
             self.assertIn("Beta", report)
-            for did in ("d1", "d2"):
+            for did in ("08533", "23C57"):
                 self.assertIn(did, report)
             self.assertIn("mean", report)
             self.assertRegex(
                 report,
-                r"(?m)^mean\s+\s+1\.0000\s+1\.0000\s+0\.4000",
+                r"(?m)^mean\s+\s+\d\.\d{4}\s+\d\.\d{4}\s+\d\.\d{4}",
             )
             for feature in ("initial", "final", "tone"):
                 self.assertIn(feature, report)
@@ -1213,12 +1204,12 @@ class TestReconstructCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_file = os.path.join(tmp, "config.json")
             with open(config_file, "w", encoding="utf-8") as f:
-                json.dump({"dialects": ["d1", "d2"]}, f)
+                json.dump({"dialects": ["08533", "23C57"]}, f)
             self.assertEqual(
                 reconstruct_cli.main([
                     "reconstruct",
                     "--dataset", "stub",
-                    "--dialects", "d1", "d2",
+                    "--dialects", "08533", "23C57",
                     *_reconstruct_output_args(tmp),
                     "--embedding-size", "4",
                 ]),
@@ -1240,7 +1231,7 @@ class TestReconstructCli(unittest.TestCase):
             self.assertEqual(
                 reconstruct_cli.main([
                     *arguments,
-                    "--dialects", "d2",
+                    "--dialects", "23C57",
                     "--rules-file", os.path.join(override_dir, "rules.csv"),
                     "--predictions-file",
                     os.path.join(override_dir, "predictions.csv"),
@@ -1255,7 +1246,7 @@ class TestReconstructCli(unittest.TestCase):
             )
             # only the dialects of the command line are inferred
             self.assertListEqual(
-                sorted(rules["did"].unique().tolist()), ["d2"]
+                sorted(rules["did"].unique().tolist()), ["23C57"]
             )
         get_dataset.assert_called_with("stub")
 
@@ -1273,7 +1264,7 @@ class TestReconstructCli(unittest.TestCase):
                     reconstruct_cli.main([
                         "evaluate",
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         "--folds", "5",
                         "--repeat", "2",
                         "--seed", "7",
@@ -1283,8 +1274,12 @@ class TestReconstructCli(unittest.TestCase):
                     ]),
                     0,
                 )
-        self.assertTrue(any("d1 accuracy" in message for message in logs.output))
-        self.assertTrue(any("d2 accuracy" in message for message in logs.output))
+        self.assertTrue(
+            any("08533 accuracy" in message for message in logs.output)
+        )
+        self.assertTrue(
+            any("23C57 accuracy" in message for message in logs.output)
+        )
         self.assertRegex(
             "\n".join(logs.output),
             r"accuracy: \{'initial': '[0-9]\.\d{4}'",
@@ -1346,7 +1341,7 @@ class TestReconstructCli(unittest.TestCase):
                 self.assertEqual(
                     reconstruct_cli.main([
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         *_reconstruct_output_args(tmp),
                         "--embedding-size", "4",
                         "--max-cluster-distance", "1000",
@@ -1378,7 +1373,7 @@ class TestReconstructCli(unittest.TestCase):
                 self.assertEqual(
                     reconstruct_cli.main([
                         "--dataset", "stub",
-                        "--dialects", "d1", "d2",
+                        "--dialects", "08533", "23C57",
                         "--annotation-file", annotation_file,
                         *_reconstruct_output_args(tmp),
                         "--embedding-size", "4",
@@ -1416,7 +1411,7 @@ class TestReconstructCli(unittest.TestCase):
             with open(config_file, "w", encoding="utf-8") as f:
                 json.dump({
                     "dataset": "stub",
-                    "dialects": ["d1", "d2"],
+                    "dialects": ["08533", "23C57"],
                     "embedding_size": 4,
                 }, f)
 

@@ -52,13 +52,18 @@ from sincomp.decomposition import CharacterEmbedding
 from sincomp.feature_extraction import CharacterVectorizer
 
 wide = pd.DataFrame(
-    {
-        "d1_initial": ["p", "t", "k"],
-        "d1_final": ["a", "i", "u"],
-        "d2_initial": ["p", "k", "t"],
-        "d2_final": ["i", "u", "a"],
-    },
-    index=["c1", "c2", "c3"],
+    [
+        ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+        ["p", "∅", "u", "∅", "533", "ɓ", "∅ u", "ɛ", "∅", "31"],
+        ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
+    ],
+    columns=[
+        "08533_initial", "08533_medial", "08533_nucleus",
+        "08533_coda", "08533_tone",
+        "23C57_initial", "23C57_medial", "23C57_nucleus",
+        "23C57_coda", "23C57_tone",
+    ],
+    index=["0024", "0028", "0059"],
 )
 character_vectors = CharacterVectorizer().fit_transform(wide)
 character_embeddings = CharacterEmbedding(embedding_size=2).fit_transform(
@@ -80,10 +85,20 @@ import pandas as pd
 from sincomp.decomposition import Factorizer
 
 wide = pd.DataFrame(
-    [["b ei 51", "p ei 24"], ["p ɔ 213", "p ɔ 53"]],
+    [
+        ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+        ["p", "∅", "u", "∅", "533", "ɓ", "∅ u", "ɛ", "∅", "31"],
+        ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
+    ],
     columns=pd.MultiIndex.from_tuples(
-        [("d1", "initial"), ("d1", "final")]
+        [
+            ("08533", "initial"), ("08533", "medial"),
+            ("08533", "nucleus"), ("08533", "coda"), ("08533", "tone"),
+            ("23C57", "initial"), ("23C57", "medial"),
+            ("23C57", "nucleus"), ("23C57", "coda"), ("23C57", "tone"),
+        ]
     ),
+    index=["0024", "0028", "0059"],
 )
 
 factorizer = Factorizer(

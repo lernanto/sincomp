@@ -46,7 +46,9 @@ class TestProcessor(unittest.TestCase):
             [self.data["character"].drop_duplicates()],
             [
                 self.data["initial"].drop_duplicates(),
-                self.data["final"].drop_duplicates(),
+                self.data["medial"].drop_duplicates(),
+                self.data["nucleus"].drop_duplicates(),
+                self.data["coda"].drop_duplicates(),
                 self.data["tone"].drop_duplicates()
             ]
         )
@@ -56,7 +58,9 @@ class TestProcessor(unittest.TestCase):
         # same shape as the input
         dialects = self.data[["did"]]
         chars = self.data[["character"]]
-        targets = self.data[["initial", "final", "tone"]]
+        targets = self.data[
+            ["initial", "medial", "nucleus", "coda", "tone"]
+        ]
         dialect_ids, char_ids, target_ids = self.processor(
             dialects, chars, targets
         )
@@ -76,7 +80,7 @@ class TestProcessor(unittest.TestCase):
         dialect_ids, char_ids, target_ids = self.processor(
             [[pandas.NA]],
             [[pandas.NA]],
-            [[pandas.NA, pandas.NA, pandas.NA]]
+            [[pandas.NA] * 5]
         )
 
         self.assertTrue(numpy.all(dialect_ids == 0))
@@ -97,14 +101,16 @@ class TestBilinearEncoder(unittest.TestCase):
             [data["character"].drop_duplicates()],
             [
                 data["initial"].drop_duplicates(),
-                data["final"].drop_duplicates(),
+                data["medial"].drop_duplicates(),
+                data["nucleus"].drop_duplicates(),
+                data["coda"].drop_duplicates(),
                 data["tone"].drop_duplicates()
             ]
         )
         dialects, chars, targets = cls.processor(
             data[["did"]],
             data[["character"]],
-            data[["initial", "final", "tone"]]
+            data[["initial", "medial", "nucleus", "coda", "tone"]]
         )
         cls.dataset = tf.data.Dataset.from_tensor_slices((
             (dialects, chars),
@@ -129,7 +135,9 @@ class TestBilinearEncoder(unittest.TestCase):
             tf.convert_to_tensor([[1]])
         )
 
-        self.assertEqual(len(outputs), 3)
+        self.assertEqual(
+            len(outputs), len(self.processor.target_vocab_sizes)
+        )
         for o, n in zip(outputs, self.processor.target_vocab_sizes):
             self.assertIsInstance(o, tf.Tensor)
             self.assertListEqual(o.shape.as_list(), [1, n])

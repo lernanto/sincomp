@@ -47,9 +47,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     encoder = sklearn.preprocessing.LabelEncoder()
     rules["feature_id"] = encoder.fit_transform(rules["feature"])
 
-    data = dataset.data
-    if "cid" not in data.columns:
-        data = data.rename(columns={"character": "cid"}).dropna(subset="cid")
+    # only the pivoted columns are accessed, so the raw data of a lazy
+    # dataset is loaded and its view columns joined for them alone
+    features = encoder.classes_.tolist()
+    try:
+        data = dataset[["did", "cid", *features]]
+    except KeyError:
+        data = dataset[["did", "character", *features]] \
+            .rename(columns={"character": "cid"}) \
+            .dropna(subset="cid")
     data = long_to_wide(
         data,
         index="cid",

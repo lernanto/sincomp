@@ -16,7 +16,7 @@ import unittest
 import numpy
 import pandas
 
-from sincomp._internal import align, dataset
+from sincomp._internal import align
 
 from common import gen_long_with_characters
 
@@ -28,15 +28,13 @@ class TestAlign(unittest.TestCase):
         super().setUp()
 
         # the two sample tables come straight from the in-memory mock
-        # data with characters attached; the Dataset wrapper makes them
-        # iterable per dialect, which align_no_cid requires, and the raw
-        # long tables hold the real final column, unlike the wrapped
-        # datasets whose data only holds the real feature columns
-        frames = list(gen_long_with_characters())
-        self.data1 = dataset.Dataset(frames[0])
-        self.data2 = dataset.Dataset(frames[1])
+        # data with characters attached
+        self.data1, self.data2 = [
+            data[["did", "cid", "character", "initial", "final", "tone"]]
+            for data in gen_long_with_characters()
+        ]
         self.tables2 = [
-            data for _, data in frames[1].groupby("did", sort=False)
+            data for _, data in self.data2.groupby("did", sort=False)
         ]
 
     def test_align_svd(self):

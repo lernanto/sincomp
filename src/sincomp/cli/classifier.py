@@ -82,7 +82,7 @@ logger = logging.getLogger(__name__)
 if not logger.hasHandlers():
     logger.addHandler(logging.StreamHandler())
 
-FEATURES = ("initial", "final", "tone")
+FEATURES = ["initial", "medial", "nucleus", "coda", "tone"]
 
 
 def filter_coverage(
@@ -108,7 +108,7 @@ def filter_coverage(
         The rows of the data whose character meets the threshold.
     """
 
-    feature_names = [f for f in FEATURES if f in data.columns]
+    feature_names = FEATURES
     recorded = data[data[feature_names].notna().any(axis=1)]
     coverage = (
         recorded.groupby("cid")["did"].nunique() / data["did"].nunique()
@@ -140,7 +140,7 @@ def build_wide(data: pandas.DataFrame) -> pandas.DataFrame:
         data,
         index="did",
         columns="cid",
-        values=[f for f in FEATURES if f in data.columns],
+        values=FEATURES,
         aggfunc=lambda values: " ".join(values.dropna()),
     )
     wide.columns = [f"{c}_{f}" for c, f in wide.columns.to_flat_index()]
@@ -157,6 +157,7 @@ def resample_data(
     min_rate: float = 0.5,
     max_rate: float = 0.8,
     characters: pandas.Index | numpy.ndarray | None = None,
+    features: Sequence[str] = (),
 ) -> Iterator[tuple[pandas.DataFrame, pandas.Index]]:
     """Yield the rounds of the resampled pronunciations.
 
@@ -186,6 +187,9 @@ def resample_data(
     characters : pandas.Index, optional
         Character IDs to retain in each copy, used when the training
         data has already been filtered by character coverage.
+    features : sequence of str, default=()
+        Feature value columns to fetch from the dataset alongside the
+        dialect and character ID columns.
 
     Yields
     ------
@@ -199,10 +203,15 @@ def resample_data(
     for i in range(resample):
         copies = []
         for did in annotation["did"].drop_duplicates():
-            dialect = dataset.select([did]).data
-            if "cid" not in dialect.columns:
-                dialect = dialect.rename(columns={"character": "cid"})
-                dialect = dialect.dropna(subset="cid")
+            # a dataset without character IDs has its written form
+            # mapped to cid
+            selected = dataset.select([did])
+            try:
+                dialect = selected[["did", "cid", *features]]
+            except KeyError:
+                dialect = selected[["did", "character", *features]] \
+                    .rename(columns={"character": "cid"}) \
+                    .dropna(subset="cid")
             if characters is not None:
                 dialect = dialect[dialect["cid"].isin(characters)]
             n = int(numpy.clip(
@@ -271,11 +280,15 @@ def train_rule(
     indices = []
     for name, annotation in annotations.groupby("dataset", sort=False):
         dataset = datasets.get(name)
-        data = dataset.select(annotation["did"]).data
-
-        if "cid" not in data.columns:
-            data = data.rename(columns={"character": "cid"})
-            data.dropna(subset="cid", inplace=True)
+        # a dataset without character IDs has its written form mapped
+        # to cid
+        selected = dataset.select(annotation["did"])
+        try:
+            data = selected[["did", "cid", *feature_names]]
+        except KeyError:
+            data = selected[["did", "character", *feature_names]] \
+                .rename(columns={"character": "cid"}) \
+                .dropna(subset="cid")
 
         transformed = long_to_wide(
             data,
@@ -290,7 +303,13 @@ def train_rule(
         indices.extend(annotation.index)
 
         for round_data, round_indices in resample_data(
-            dataset, annotation, resample, samples, min_rate, max_rate
+            dataset,
+            annotation,
+            resample,
+            samples,
+            min_rate,
+            max_rate,
+            features=feature_names,
         ):
             transformed = long_to_wide(
                 round_data,
@@ -412,15 +431,20 @@ def train_embedding(
             f"{', '.join(map(str, dataset_names))}"
         )
     dataset = datasets.get(dataset_names[0])
-    data = dataset.select(annotations["did"]).data
-    if "cid" not in data.columns:
-        data = data.rename(columns={"character": "cid"})
-        data.dropna(subset="cid", inplace=True)
+    # a dataset without character IDs has its written form mapped to
+    # cid
+    selected = dataset.select(annotations["did"])
+    try:
+        data = selected[["did", "cid", *FEATURES]]
+    except KeyError:
+        data = selected[["did", "character", *FEATURES]] \
+            .rename(columns={"character": "cid"}) \
+            .dropna(subset="cid")
     data = filter_coverage(data, min_coverage)
     wide = build_wide(data)
 
     vectorizer = DialectVectorizer(
-        column_selectors=list(FEATURES)
+        column_selectors=FEATURES
     )
     dialect_embedding = DialectEmbedding(
         embedding_size=embedding_size
@@ -441,6 +465,7 @@ def train_embedding(
         min_rate,
         max_rate,
         characters=data["cid"].unique(),
+        features=FEATURES,
     ):
         round_wide = build_wide(round_data).reindex(
             columns=vectorizer.feature_names_in_, fill_value=""
@@ -701,10 +726,15 @@ def predict_rule(
     feature_names = rules["feature"].unique().tolist()
     compliances = []
     for name, items in annotations.groupby("dataset", sort=False):
-        data = datasets.get(name).select(items["did"]).data
-        if "cid" not in data.columns:
-            data = data.rename(columns={"character": "cid"})
-            data.dropna(subset="cid", inplace=True)
+        # a dataset without character IDs has its written form mapped
+        # to cid
+        selected = datasets.get(name).select(items["did"])
+        try:
+            data = selected[["did", "cid", *feature_names]]
+        except KeyError:
+            data = selected[["did", "character", *feature_names]] \
+                .rename(columns={"character": "cid"}) \
+                .dropna(subset="cid")
 
         transformed = long_to_wide(
             data,
@@ -758,12 +788,15 @@ def predict_embedding(
             "one dataset, but the samples cover "
             f"{', '.join(map(str, dataset_names))}"
         )
-    data = datasets.get(dataset_names[0]).select(
-        annotations["did"]
-    ).data
-    if "cid" not in data.columns:
-        data = data.rename(columns={"character": "cid"})
-        data.dropna(subset="cid", inplace=True)
+    # a dataset without character IDs has its written form mapped to
+    # cid
+    selected = datasets.get(dataset_names[0]).select(annotations["did"])
+    try:
+        data = selected[["did", "cid", *FEATURES]]
+    except KeyError:
+        data = selected[["did", "character", *FEATURES]] \
+            .rename(columns={"character": "cid"}) \
+            .dropna(subset="cid")
     features = build_wide(data).reindex(
         columns=classifier.steps[0][1].feature_names_in_,
         fill_value="",

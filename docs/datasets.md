@@ -41,19 +41,17 @@ benchmarks without downloading data:
 ```python
 from sincomp.datasets import make_dataset
 
-dataset = make_dataset(
-    initials=["p", "t", "k"],
-    finals=["a", "i", "u"],
-    tones=["1", "2", "3"],
-    n_characters=27,
-    n_dialects=5,
-    seed=0,
-)
+ds = make_dataset(n_initial=10, n_medial=3, n_nucleus=5,
+                  n_coda=5, n_tone=4, n_characters=20)
+ds.data.columns.tolist()
+# ['did', 'cid', 'character', 'initial', 'medial', 'nucleus',
+#  'coda', 'tone', 'final', 'pronunciation']
 ```
 
 For each pronunciation-feature inventory and the character set, provide
-either its size (`n_initial`, `n_final`, `n_tone`, or `n_characters`) or
-its explicit name list (`initials`, `finals`, `tones`, or `characters`).
+either its size (`n_initial`, `n_medial`, `n_nucleus`, `n_coda`,
+`n_tone`, or `n_characters`) or its explicit name list (`initials`,
+`medials`, `nuclei`, `codas`, `tones`, or `characters`).
 The function returns a dataset object; its `.data` property contains the
 generated long-form data.
 
@@ -68,7 +66,7 @@ multiple samples. Typical columns include:
 | `did` | Dialect identifier |
 | `cid` | Character identifier, when provided by the source |
 | `character` | Written character |
-| `initial`, `final`, `tone` | Parsed pronunciation features |
+| `initial`, `medial`, `nucleus`, `coda`, `tone` | Parsed pronunciation features |
 
 Some sources do not provide a shared character ID. Character alignment
 without IDs is described in [Alignment](alignment.md).

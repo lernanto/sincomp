@@ -49,7 +49,10 @@ class TestCompareCli(unittest.TestCase):
 
         result = pandas.read_csv(output, index_col="did")
         self.assertGreater(len(result), 0)
-        self.assertEqual(list(result.columns), ["dataset", "r1", "r2", "r3"])
+        self.assertEqual(
+            list(result.columns),
+            ["dataset", "r1", "r2", "r3", "r4", "r5", "r6", "r7"],
+        )
         for rule in result.columns[1:]:
             self.assertTrue((result[rule] >= 0).all())
             self.assertTrue((result[rule] <= 1).all())

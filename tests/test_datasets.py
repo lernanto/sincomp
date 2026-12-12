@@ -113,7 +113,8 @@ class TestMakeDataset(unittest.TestCase):
     def test_make_dataset_returns_long_form_records(self):
         # the simulated dataset holds the standard long-form columns
         dataset = sincomp.datasets.make_dataset(
-            n_initial=3, n_final=3, n_tone=2, n_characters=10,
+            n_initial=3, n_medial=2, n_nucleus=4, n_coda=2, n_tone=2,
+            n_characters=10,
             max_dialects=4, n_iter=2, seed=42,
         )
         self.assertListEqual(

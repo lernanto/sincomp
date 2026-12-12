@@ -414,12 +414,12 @@ class Factorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixin):
     """Factorize a wide dialect-by-feature table with masked ALS.
 
     The input is a wide table with one row per character and one column
-    per dialect feature, e.g. the initial, final or tone of one dialect;
-    any feature segmentation is supported. Each cell holds the
-    whitespace-separated feature values observed for the character in
-    that dialect feature, so a character with multiple pronunciations in one
-    dialect contributes several values in the same cell. Empty cells and
-    NaN mark missing values.
+    per dialect feature, e.g. the initial, medial, nucleus, coda or
+    tone of one dialect; any feature segmentation is supported. Each
+    cell holds the whitespace-separated feature values observed for
+    the character in that dialect feature, so a character with
+    multiple pronunciations in one dialect contributes several values
+    in the same cell. Empty cells and NaN mark missing values.
 
     The table is factorized into one embedding per character and one
     embedding per distinct feature value with alternating least squares
@@ -508,14 +508,24 @@ class Factorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixin):
     >>> import pandas
     >>> from sincomp.decomposition import Factorizer
     >>> X = pandas.DataFrame(
-    ...     [["b ei 51", "p ei 24"], ["p ɔ 213", "p ɔ 53"]],
+    ...     [
+    ...         ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+    ...         ["p", "∅", "u", "∅", "533", "ɓ", "∅ u", "ɛ", "∅", "31"],
+    ...         ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
+    ...     ],
     ...     columns=pandas.MultiIndex.from_tuples(
-    ...         [("beijing", "initial"), ("beijing", "final")]
-    ...     )
+    ...         [
+    ...             ("08533", "initial"), ("08533", "medial"),
+    ...             ("08533", "nucleus"), ("08533", "coda"), ("08533", "tone"),
+    ...             ("23C57", "initial"), ("23C57", "medial"),
+    ...             ("23C57", "nucleus"), ("23C57", "coda"), ("23C57", "tone"),
+    ...         ]
+    ...     ),
+    ...     index=["0024", "0028", "0059"],
     ... )
     >>> factorizer = Factorizer(n_components=2).fit(X)
     >>> factorizer.transform(X).shape
-    (2, 2)
+    (3, 2)
     """
 
     def __init__(

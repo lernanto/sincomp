@@ -24,23 +24,28 @@ import pandas as pd
 from sincomp.feature_extraction import DialectVectorizer
 
 wide_by_dialect = pd.DataFrame(
-    {
-        "initial_c1": ["p", "t"],
-        "initial_c2": ["t", "k"],
-        "final_c1": ["a", "a"],
-        "final_c2": ["i", "u"],
-        "tone_c1": ["1", "2"],
-        "tone_c2": ["2", "1"],
-    },
-    index=["dialect-a", "dialect-b"],
+    [
+        ["x", "p", "ph", "∅", "∅", "u", "u", "u", "ə",
+         "∅", "∅", "∅", "533", "533", "45"],
+        ["ɦ", "ɓ", "ph", "u", "∅ u", "∅", "ɛ", "ɛ", "u",
+         "∅", "∅", "∅", "31", "31", "44"],
+    ],
+    columns=[
+        "initial_0024", "initial_0028", "initial_0059",
+        "medial_0024", "medial_0028", "medial_0059",
+        "nucleus_0024", "nucleus_0028", "nucleus_0059",
+        "coda_0024", "coda_0028", "coda_0059",
+        "tone_0024", "tone_0028", "tone_0059",
+    ],
+    index=["08533", "23C57"],
 )
 
 dialect_vectors = DialectVectorizer().fit_transform(wide_by_dialect)
 ```
 
 With the default selectors, the columns are grouped by the substrings
-`initial`, `final`, and `tone`. The output is a CSR sparse matrix with
-one row per input dialect.
+`initial`, `medial`, `nucleus`, `coda`, and `tone`. The output is a CSR
+sparse matrix with one row per input dialect.
 
 Use `PhoneSimilarity` directly when a single table of phone features is
 already selected:
@@ -48,7 +53,7 @@ already selected:
 ```python
 from sincomp.feature_extraction import PhoneSimilarity
 
-initials = wide_by_dialect[["initial_c1", "initial_c2"]].to_numpy(dtype=object)
+initials = wide_by_dialect[["initial_0024", "initial_0028"]].to_numpy(dtype=object)
 initial_similarity = PhoneSimilarity().fit_transform(initials)
 ```
 
@@ -63,13 +68,18 @@ import pandas as pd
 from sincomp.feature_extraction import CharacterVectorizer
 
 wide_by_character = pd.DataFrame(
-    {
-        "d1_initial": ["p t", "t"],
-        "d1_final": ["a", "i"],
-        "d2_initial": ["p", "k"],
-        "d2_final": ["a i", "u"],
-    },
-    index=["c1", "c2"],
+    [
+        ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+        ["p", "∅", "u", "∅", "533", "ɓ", "∅ u", "ɛ", "∅", "31"],
+        ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
+    ],
+    columns=[
+        "08533_initial", "08533_medial", "08533_nucleus",
+        "08533_coda", "08533_tone",
+        "23C57_initial", "23C57_medial", "23C57_nucleus",
+        "23C57_coda", "23C57_tone",
+    ],
+    index=["0024", "0028", "0059"],
 )
 
 character_vectors = CharacterVectorizer().fit_transform(wide_by_character)
