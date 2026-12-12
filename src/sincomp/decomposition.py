@@ -707,7 +707,8 @@ class Factorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixin):
         projection used to obtain the training embeddings. Unknown
         feature values are ignored and completely missing cells do not
         contribute to the projection; a character whose feature values
-        are all unknown cannot be projected and raises an error.
+        are all unknown carries no information and embeds at the
+        origin.
 
         Parameters
         ----------
@@ -724,9 +725,8 @@ class Factorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixin):
         Raises
         ------
         ValueError
-            If the estimator is not fitted, the column structure does
-            not match the fitted one, or a character holds no known
-            feature value.
+            If the estimator is not fitted, or the column structure
+            does not match the fitted one.
         """
 
         if not hasattr(self, "components_"):
@@ -771,21 +771,22 @@ class Factorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixin):
 
         mask = numpy.stack([b.getnnz(axis=1) > 0 for b in blocks], axis=1)
         known = mask.any(axis=1)
-        if not known.all():
-            raise ValueError(
-                f"Row {int(numpy.nonzero(~known)[0][0])} contains no "
-                "known feature values, cannot project it onto the "
-                "embedding space."
-            )
-
         bounds = self.feature_bounds_
         components = [
             self.components_[:, bounds[j]:bounds[j + 1]]
             for j in range(self.n_features_in_)
         ]
-        return solve_embeddings(
-            blocks, mask, components, self.alpha
+        # rows without any known feature value carry no information and
+        # embed at the origin
+        embeddings = numpy.zeros(
+            (n_samples, self.components_.shape[0]), dtype=numpy.float64
         )
+        if known.any():
+            embeddings[known] = solve_embeddings(
+                [block[known] for block in blocks], mask[known],
+                components, self.alpha
+            )
+        return embeddings
 
     def get_feature_names_out(
         self,

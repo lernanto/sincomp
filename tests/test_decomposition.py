@@ -157,13 +157,25 @@ class TestFactorizer(unittest.TestCase):
         with self.assertRaises(ValueError):
             Factorizer(n_components=3, random_state=0).fit_transform(X)
 
-    def test_unknown_row_raises(self):
+    def test_unknown_row(self):
+        # a character unseen during fitting is projected from its known
+        # feature values
         f = Factorizer(n_components=3, random_state=0).fit(self.X)
         X_unknown = pandas.DataFrame(
             [["x y z"] * self.X.shape[1]], columns=self.X.columns
         )
-        with self.assertRaises(ValueError):
-            f.transform(X_unknown)
+        emb = f.transform(X_unknown)
+        self.assertEqual(emb.shape, (1, 3))
+        self.assertTrue(numpy.isfinite(emb).all())
+
+        # a row without any known feature value carries no information
+        # and embeds at the origin
+        X_empty = pandas.DataFrame(
+            [["z q w"] * self.X.shape[1]], columns=self.X.columns
+        )
+        numpy.testing.assert_array_equal(
+            f.transform(X_empty), numpy.zeros((1, 3))
+        )
 
     def test_transform_before_fit_raises(self):
         with self.assertRaises(ValueError):
