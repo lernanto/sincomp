@@ -591,14 +591,13 @@ class TestDataset(PatchedTestCase):
 
     def test_getitem_view(self):
         # accessing a view column by name returns the column as a
-        # Series, the recorded final column from the raw data and the
-        # pronunciation column joined from the feature value columns;
-        # the zero initial of the sample of the character 肩 joins
-        # literally as the dataset sets no placeholder
+        # Series; the raw data holds both the recorded final and
+        # pronunciation columns besides the segment columns, so the
+        # recorded values are returned as is
         data = self.dataset.data
         row = data[data["cid"] == "0538"].index[0]
         self.assertEqual(self.dataset["final"][row], "iɛ̃")
-        self.assertEqual(self.dataset["pronunciation"][row], "∅iɛ̃45")
+        self.assertEqual(self.dataset["pronunciation"][row], "iɛ̃45")
 
     def test_getitem_view_cached(self):
         # a view column missing from the raw data is joined at most once
@@ -626,16 +625,7 @@ class TestDataset(PatchedTestCase):
         # a table holding a final column besides the segment columns
         # keeps its own final column as is, with a warning about the
         # possible conflict with the segments
-        table = pandas.DataFrame(
-            [
-                ("d", "1", "x", "", "u", "", "533", "u"),
-                ("d", "2", "b", "i", "ɛ̃", "", "45", "iɛ̃"),
-            ],
-            columns=[
-                "did", "cid", "initial", "medial", "nucleus", "coda",
-                "tone", "final"
-            ],
-        )
+        table = make_long().drop(columns=["pronunciation"])
         with self.assertLogs(
             "sincomp._internal.dataset", level="WARNING"
         ) as logs:
@@ -643,12 +633,11 @@ class TestDataset(PatchedTestCase):
 
         self.assertTrue(any("final" in message for message in logs.output))
         output = data.data
-        self.assertListEqual(output["final"].tolist(), ["u", "iɛ̃"])
+        row = output[output["cid"] == "0517"].index[0]
+        self.assertEqual(output.loc[row, "final"], "iɛʔ")
         # the pronunciation column joins the segment columns rather than
         # restoring the recorded final values
-        self.assertListEqual(
-            output["pronunciation"].tolist(), ["xu533", "biɛ̃45"]
-        )
+        self.assertEqual(output.loc[row, "pronunciation"], "tɕhiɛʔ5")
 
     def test_getitem_list(self):
         # accessing several columns returns them as a DataFrame, mixing
@@ -681,40 +670,42 @@ class TestDataset(PatchedTestCase):
             ["final", "pronunciation"]
         )
 
+        partial = dataset.Dataset(make_long()[["did", "cid"]])
+        with self.assertRaises(KeyError):
+            partial["final"]
+
     def test_view_columns(self):
         # the view final column joins the medial, nucleus and coda
         # columns, and the view pronunciation column joins the initial,
         # medial, nucleus, coda and tone columns; missing values
         # propagate to the result
-        data = dataset.Dataset(pandas.DataFrame([
-            ("d", "1", "a", "x", "u", "533"),
-            ("d", "2", "b", "∅", "iɛ̃", "45"),
-            ("d", "3", "c", "x", "ut", None),
-        ], columns=["did", "cid", "character", "initial", "final", "tone"]))
+        table = make_long()[["did", "cid", "initial", "final", "tone"]]
+        table.loc[table["cid"] == "0819", "tone"] = None
+        data = dataset.Dataset(table)
 
         output = data.data
+        row = output[output["cid"] == "0024"].index[0]
         self.assertListEqual(
-            output.loc[0, ["final", "pronunciation"]].tolist(),
+            output.loc[row, ["final", "pronunciation"]].tolist(),
             ["u", "xu533"]
         )
+        row = output[output["cid"] == "0538"].index[0]
         self.assertListEqual(
-            output.loc[1, ["final", "pronunciation"]].tolist(),
+            output.loc[row, ["final", "pronunciation"]].tolist(),
             ["iɛ̃", "∅iɛ̃45"]
         )
         # the final is complete even when the tone is missing, while the
         # pronunciation is missing
-        self.assertEqual(output.loc[2, "final"], "ut")
-        self.assertTrue(pandas.isna(output.loc[2, "pronunciation"]))
+        row = output[output["cid"] == "0819"].index[0]
+        self.assertEqual(output.loc[row, "final"], "iʔ")
+        self.assertTrue(pandas.isna(output.loc[row, "pronunciation"]))
 
     def test_both_view_columns(self):
         # a table holding both a final and a pronunciation column gets
-        # the feature value columns covered by either of them filled
-        # in: the segments split from the final column take precedence
-        # over those split from the pronunciation column
-        table = pandas.DataFrame(
-            [("d", "1", "u", "xu533")],
-            columns=["did", "cid", "final", "pronunciation"],
-        )
+        # the feature value columns covered by either of them derived
+        # on demand: the segments split from the final column take
+        # precedence over those split from the pronunciation column
+        table = make_long()[["did", "cid", "final", "pronunciation"]]
         data = dataset.Dataset(table)
 
         output = data.data
@@ -734,7 +725,7 @@ class TestDataset(PatchedTestCase):
         )
         self.assertListEqual(
             output.iloc[0].tolist(),
-            ["d", "1", "x", "", "u", "", "533", "u", "xu533"],
+            ["08533", "0024", "x", "", "u", "", "533", "u", "xu533"],
         )
 
     def test_pronunciation_column(self):
@@ -742,17 +733,11 @@ class TestDataset(PatchedTestCase):
         # column; they are parsed into the initial, segments and tone
         # columns, and the view final and pronunciation columns restore
         # the original values
-        with self.assertLogs("sincomp._internal.dataset", level="WARNING"):
-            data = dataset.Dataset(pandas.DataFrame([
-                ("d", "1", "xu533"),
-                ("d", "2", "iɛ̃45"),
-                ("d", "3", "xu⁵⁵"),
-                ("d", "4", "ʰ533"),
-                ("d", "5", None),
-            ], columns=["did", "cid", "pronunciation"]))
+        data = dataset.Dataset(
+            make_long()[["did", "cid", "pronunciation"]]
+        )
 
         output = data.data
-        self.assertEqual(output.shape[0], 3)
         self.assertListEqual(
             output.columns.tolist(),
             [
@@ -767,23 +752,34 @@ class TestDataset(PatchedTestCase):
                 "pronunciation"
             ]
         )
+        row = output[output["cid"] == "0024"].index[0]
         self.assertListEqual(
-            output.loc[0, ["initial", "nucleus", "tone"]].tolist(),
+            output.loc[row, ["initial", "nucleus", "tone"]].tolist(),
             ["x", "u", "533"]
         )
         # the zero initial is an empty value and joins as an empty string
+        row = output[output["cid"] == "0538"].index[0]
         self.assertListEqual(
-            output.loc[1, ["medial", "nucleus", "tone"]].tolist(),
+            output.loc[row, ["medial", "nucleus", "tone"]].tolist(),
             ["i", "ɛ̃", "45"]
         )
+
         # the tone may be annotated with tone value characters
+        with self.assertLogs("sincomp._internal.dataset", level="WARNING"):
+            special = dataset.Dataset(pandas.DataFrame([
+                ("d", "1", "xu⁵⁵"),
+                ("d", "2", "ʰ533"),
+                ("d", "3", None),
+            ], columns=["did", "cid", "pronunciation"]))
+
+        output = special.data
         self.assertListEqual(
-            output.loc[2, ["initial", "nucleus", "tone"]].tolist(),
+            output.loc[0, ["initial", "nucleus", "tone"]].tolist(),
             ["x", "u", "⁵⁵"]
         )
         # syllables that cannot be parsed into any valid feature value,
         # including missing syllables, are dropped with a warning
-        self.assertListEqual(output["cid"].tolist(), ["1", "2", "3"])
+        self.assertListEqual(output["cid"].tolist(), ["1"])
 
     def test_add(self):
         other = dataset.Dataset(list(gen_long())[1])

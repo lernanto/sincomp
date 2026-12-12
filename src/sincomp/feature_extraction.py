@@ -272,7 +272,8 @@ class DialectVectorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixi
 
     Parameters
     ----------
-    column_selectors : sequence, default=['initial', 'final', 'tone']
+    column_selectors : sequence, default=[
+        "initial", "medial", "nucleus", "coda", "tone"]
         Selectors for the input columns of each dialect feature group.
         Each selector is a string that matches column names by literal
         substring, a sequence of column indices, or a slice.
@@ -282,7 +283,9 @@ class DialectVectorizer(sklearn.base.BaseEstimator, sklearn.base.TransformerMixi
 
     def __init__(
         self,
-        column_selectors: Sequence[Union[str, Sequence, slice]] = ['initial', 'final', 'tone'],
+        column_selectors: Sequence[Union[str, Sequence, slice]] = (
+            "initial", "medial", "nucleus", "coda", "tone",
+        ),
         dtype: Type = numpy.float64
     ):
         self.column_selectors = list(column_selectors)

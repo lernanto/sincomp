@@ -6,8 +6,12 @@ Dialect pronunciation datasets.
 This module is the public entry point of :mod:`sincomp._internal.dataset`.
 It loads the long-form pronunciation records of Chinese dialects -- one
 row per dialect and character, with the character ID, the character
-itself and the initial, final and tone -- and normalizes them
-into a common schema, whatever the source format is.
+itself and the initial, medial, nucleus, coda and tone -- and
+normalizes them into a common schema, whatever the source format is.
+Besides the raw features, every record also exposes two view columns
+joined on demand from them: ``final``, the concatenation of the
+medial, nucleus and coda, and ``pronunciation``, the concatenation of
+all the five features.
 
 Supported sources
 -----------------
@@ -30,8 +34,9 @@ The predefined datasets are exposed as ready-to-use module attributes
 name, or loads a custom dataset from a CSV file or a directory of
 per-dialect CSV files, and :func:`predefined` maps every registered
 dataset. :func:`make_dataset` simulates a pronunciation dataset
-instead of loading one: it evolves the initial, final and tone
-features from a common ancestor along a binary phylogenetic tree and
+instead of loading one: it evolves the initial, medial, nucleus,
+coda and tone features from a common ancestor along a binary
+phylogenetic tree and
 returns the sampled records of the modern dialects, useful for
 testing and benchmarking without real data. The dataset classes are
 not exposed here: the concrete dataset classes remain internal,
@@ -47,7 +52,8 @@ Examples
 >>> dataset.get_data("1800長沙").head()                   # doctest: +SKIP
 >>> custom = sincomp.datasets.get("path/to/dialects")     # doctest: +SKIP
 >>> simulated = sincomp.datasets.make_dataset(            # doctest: +SKIP
-...     n_initial=10, n_final=10, n_tone=4, n_characters=20
+...     n_initial=10, n_medial=3, n_nucleus=5, n_coda=5,
+...     n_tone=4, n_characters=20
 ... )
 """
 
@@ -93,12 +99,16 @@ def predefined() -> list[str]:
 
 def make_dataset(
     n_initial: int | None = None,
-    n_final: int | None = None,
+    n_medial: int | None = None,
+    n_nucleus: int | None = None,
+    n_coda: int | None = None,
     n_tone: int | None = None,
     n_characters: int | None = None,
     characters: list[str] | None = None,
     initials: list[str] | None = None,
-    finals: list[str] | None = None,
+    medials: list[str] | None = None,
+    nuclei: list[str] | None = None,
+    codas: list[str] | None = None,
     tones: list[str] | None = None,
     n_dialects: int | None = None,
     n_iter: int = 5,
@@ -116,14 +126,16 @@ def make_dataset(
 
     This is a thin wrapper of
     :func:`sincomp._internal.simulation.gen_dataset`: it simulates the
-    formation of dialects with the initial, final and tone features
-    from a common ancestor along a binary phylogenetic tree and returns
+    formation of dialects with the initial, medial, nucleus, coda and
+    tone features from a common ancestor along a binary phylogenetic
+    tree and returns
     the packed long-form pronunciation dataset, discarding the lineage
     information the simulation also reports.
 
     Either give a count or the name list of each feature and the
     character set; when a name list is omitted, phones default to
-    ``i1 ...``, ``f1 ...`` and ``t1 ...``, and when the character list
+    ``i1 ...``, ``m1 ...``, ``n1 ...``, ``c1 ...`` and ``t1 ...``, and
+    when the character list
     is omitted, characters are unnamed.
 
     Parameters
@@ -131,9 +143,15 @@ def make_dataset(
     n_initial : int | None
         Number of phones of the initial feature; inferred from
         ``initials`` when omitted.
-    n_final : int | None
-        Number of phones of the final feature; inferred from
-        ``finals`` when omitted.
+    n_medial : int | None
+        Number of phones of the medial feature; inferred from
+        ``medials`` when omitted.
+    n_nucleus : int | None
+        Number of phones of the nucleus feature; inferred from
+        ``nuclei`` when omitted.
+    n_coda : int | None
+        Number of phones of the coda feature; inferred from ``codas``
+        when omitted.
     n_tone : int | None
         Number of phones of the tone feature; inferred from ``tones``
         when omitted.
@@ -146,9 +164,15 @@ def make_dataset(
     initials : list[str] | None
         The phone names of the initial feature; required when
         ``n_initial`` is omitted.
-    finals : list[str] | None
-        The phone names of the final feature; required when
-        ``n_final`` is omitted.
+    medials : list[str] | None
+        The phone names of the medial feature; required when
+        ``n_medial`` is omitted.
+    nuclei : list[str] | None
+        The phone names of the nucleus feature; required when
+        ``n_nucleus`` is omitted.
+    codas : list[str] | None
+        The phone names of the coda feature; required when ``n_coda``
+        is omitted.
     tones : list[str] | None
         The phone names of the tone feature; required when
         ``n_tone`` is omitted.
@@ -172,8 +196,9 @@ def make_dataset(
         phone distribution; smaller values concentrate the characters
         on fewer phones.
     transition_matrices : list[numpy.ndarray | None] | None
-        Transition probability matrices for the initial, final and
-        tone inventories, in that order; ``None`` for a feature means
+        Transition probability matrices for the initial, medial,
+        nucleus, coda and tone inventories, in that order; ``None``
+        for a feature means
         uniform transitions.
     sample_beta_alpha : float, default=5.0
         First shape parameter of the coverage beta distribution of the
@@ -193,8 +218,9 @@ def make_dataset(
     -------
     dataset.Dataset
         The simulated dataset of long-form pronunciation records with
-        the ``did``, ``cid``, ``character``, ``initial``, ``final``
-        and ``tone`` columns.
+        the ``did``, ``cid``, ``character``, ``initial``, ``medial``,
+        ``nucleus``, ``coda`` and ``tone`` columns, plus the ``final``
+        and ``pronunciation`` view columns joined on demand from them.
 
     Raises
     ------
@@ -206,20 +232,25 @@ def make_dataset(
     Examples
     --------
     >>> from sincomp.datasets import make_dataset
-    >>> ds = make_dataset(n_initial=10, n_final=10, n_tone=4,
-    ...                   n_characters=20)
+    >>> ds = make_dataset(n_initial=10, n_medial=3, n_nucleus=5,
+    ...                   n_coda=5, n_tone=4, n_characters=20)
     >>> ds.data.columns.tolist()
-    ['did', 'cid', 'character', 'initial', 'final', 'tone']
+    ['did', 'cid', 'character', 'initial', 'medial', 'nucleus',
+     'coda', 'tone', 'final', 'pronunciation']
     """
 
     return simulation.gen_dataset(
         n_initial=n_initial,
-        n_final=n_final,
+        n_medial=n_medial,
+        n_nucleus=n_nucleus,
+        n_coda=n_coda,
         n_tone=n_tone,
         n_characters=n_characters,
         characters=characters,
         initials=initials,
-        finals=finals,
+        medials=medials,
+        nuclei=nuclei,
+        codas=codas,
         tones=tones,
         n_dialects=n_dialects,
         n_iter=n_iter,

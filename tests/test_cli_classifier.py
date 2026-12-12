@@ -55,9 +55,15 @@ def _build_classifier_data() -> pandas.DataFrame:
                     initial = "x" if label == "A" else "y"
                 else:
                     initial = "y"
-                rows.append(
-                    {"cid": str(cid), "did": did, "initial": initial}
-                )
+                rows.append({
+                    "cid": str(cid),
+                    "did": did,
+                    "initial": initial,
+                    "medial": "∅",
+                    "nucleus": "∅",
+                    "coda": "∅",
+                    "tone": "1",
+                })
     return pandas.DataFrame(rows)
 
 
@@ -107,8 +113,10 @@ def _make_stub_dataset() -> mock.Mock:
     dataset = mock.Mock()
 
     def select(dids):
-        selected = mock.Mock()
-        selected.data = data[data["did"].isin(list(dids))]
+        selected = mock.MagicMock()
+        selected.__getitem__.side_effect = (
+            lambda key: data[data["did"].isin(list(dids))][key]
+        )
         return selected
 
     dataset.select.side_effect = select
@@ -138,9 +146,15 @@ def _build_vector_classifier_data() -> pandas.DataFrame:
                     initial = "x" if cid < 10 else "y"
                 else:
                     initial = "x" if cid < 5 else "y"
-                rows.append(
-                    {"cid": str(cid), "did": did, "initial": initial}
-                )
+                rows.append({
+                    "cid": str(cid),
+                    "did": did,
+                    "initial": initial,
+                    "medial": "∅",
+                    "nucleus": "∅",
+                    "coda": "∅",
+                    "tone": "1",
+                })
     return pandas.DataFrame(rows)
 
 
@@ -151,8 +165,10 @@ def _make_vector_stub_dataset() -> mock.Mock:
     dataset = mock.Mock()
 
     def select(dids):
-        selected = mock.Mock()
-        selected.data = data[data["did"].isin(list(dids))]
+        selected = mock.MagicMock()
+        selected.__getitem__.side_effect = (
+            lambda key: data[data["did"].isin(list(dids))][key]
+        )
         return selected
 
     dataset.select.side_effect = select
@@ -176,6 +192,10 @@ def _build_multiclass_vector_data() -> pandas.DataFrame:
                     "cid": str(cid),
                     "did": did,
                     "initial": "x" if cid < split else "y",
+                    "medial": "∅",
+                    "nucleus": "∅",
+                    "coda": "∅",
+                    "tone": "1",
                 })
     return pandas.DataFrame(rows)
 
@@ -187,8 +207,10 @@ def _make_multiclass_vector_dataset() -> mock.Mock:
     dataset = mock.Mock()
 
     def select(dids):
-        selected = mock.Mock()
-        selected.data = data[data["did"].isin(list(dids))]
+        selected = mock.MagicMock()
+        selected.__getitem__.side_effect = (
+            lambda key: data[data["did"].isin(list(dids))][key]
+        )
         return selected
 
     dataset.select.side_effect = select
@@ -415,8 +437,10 @@ class TestClassifierCli(unittest.TestCase):
         dataset = mock.Mock()
 
         def select(dids):
-            selected = mock.Mock()
-            selected.data = data[data["did"].isin(dids)]
+            selected = mock.MagicMock()
+            selected.__getitem__.side_effect = (
+                lambda key: data[data["did"].isin(dids)][key]
+            )
             return selected
 
         dataset.select.side_effect = select

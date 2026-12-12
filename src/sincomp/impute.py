@@ -3,10 +3,12 @@
 """Imputation of missing values in wide dialect pronunciation tables.
 
 This module exposes the imputation algorithms of SinComp as
-scikit-learn compatible transformers. Both fill the missing values
-of a wide pronunciation table (one row per character, one column per
-dialect feature) and are stateless: fitting only records the shape of
-the input, all the work happens in :meth:`transform`.
+scikit-learn compatible transformers. Both fill the missing values of
+one pronunciation feature at a time -- the initial, medial, nucleus,
+coda or tone of a dialect -- the input being the wide table of that
+feature, one row per character and one column per dialect. Both are
+stateless: fitting only records the shape of the input, all the work
+happens in :meth:`transform`.
 
 - :class:`KNeighborsImputer`: fills every missing cell with the
   distance-weighted vote of the nearest characters with an observed
@@ -22,10 +24,15 @@ Examples
 >>> import pandas
 >>> from sincomp.impute import KNeighborsImputer
 >>> X = pandas.DataFrame(
-...     [["b", "p"], ["p", pandas.NA]],
-...     columns=["d1_initial", "d2_initial"]
+...     [
+...         ["x", "ɦ"],
+...         ["p", pandas.NA],
+...         ["ph", "ph"],
+...     ],
+...     columns=["08533_initial", "23C57_initial"],
+...     index=["0024", "0028", "0059"],
 ... )
->>> imputed = KNeighborsImputer().fit_transform(X)
+>>> imputed = KNeighborsImputer(n_neighbors=1).fit_transform(X)
 """
 
 __author__ = "黄艺华 <lernanto@foxmail.com>"
@@ -166,21 +173,23 @@ def _knn_impute(
 class KNeighborsImputer(
     sklearn.base.BaseEstimator, sklearn.base.TransformerMixin
 ):
-    """Fill the missing values of a wide pronunciation table with
+    """Fill the missing values of one pronunciation feature with
     the nearest characters.
 
-    The input is a wide table with one row per character and one column
-    per dialect feature, e.g. the initial, final or tone of one dialect.
-    Missing values are marked with empty strings or ``pandas.NA``. For
-    every missing value, the values of the ``n_neighbors`` nearest
-    characters with an observed value vote for the replacement, weighted
-    inversely by their distance. The distances between the characters
-    are computed over the observed values of the same feature only:
-    initials are imputed from initials, finals from finals, and so on.
-    A DataFrame with a MultiIndex column label is split into one group
-    of columns per feature, the last label level, and the groups are
-    imputed one after another; every other input is imputed as a
-    whole.
+    The imputer fills one feature at a time: the input is the wide
+    table of one feature, with one row per character and one column
+    per dialect, e.g. all the dialects' initials, medials, nuclei,
+    codas or tones. Missing values are marked with empty strings or
+    ``pandas.NA``. For every missing value, the values of the
+    ``n_neighbors`` nearest characters with an observed value vote for
+    the replacement, weighted inversely by their distance. The
+    distances between the characters are computed over the observed
+    values of the feature being imputed, so a missing initial is
+    imputed from the initials of the nearest characters, a missing
+    tone from their tones, and so on. A DataFrame with a MultiIndex
+    column label is split into one group of columns per feature, the
+    last label level, and each feature is imputed on its own; every
+    other input is imputed as one feature.
 
     The transformer is stateless: fitting only records the shape of the
     input, all the work happens in :meth:`transform`.
@@ -191,7 +200,7 @@ class KNeighborsImputer(
         Number of nearest characters whose values vote for every
         missing value.
     n_jobs : int, default=1
-        Number of parallel jobs used to impute the dialect features.
+        Number of parallel jobs used to impute the columns.
 
     Attributes
     ----------
@@ -205,13 +214,15 @@ class KNeighborsImputer(
     >>> import pandas
     >>> from sincomp.impute import KNeighborsImputer
     >>> X = pandas.DataFrame(
-    ...     [["b", "ei", "51"], ["p", "ɔ", pandas.NA]],
-    ...     columns=["d1_initial", "d1_final", "d1_tone"]
+    ...     [
+    ...         ["x", "ɦ"],
+    ...         ["p", pandas.NA],
+    ...         ["ph", "ph"],
+    ...     ],
+    ...     columns=["08533_initial", "23C57_initial"],
+    ...     index=["0024", "0028", "0059"],
     ... )
-    >>> KNeighborsImputer().fit_transform(X)
-      d1_initial d1_final d1_tone
-    0          b       ei      51
-    1          p        ɔ      51
+    >>> filled = KNeighborsImputer(n_neighbors=1).fit_transform(X)
     """
 
     def __init__(self, n_neighbors: int = 3, n_jobs: int = 1):
@@ -228,8 +239,8 @@ class KNeighborsImputer(
         Parameters
         ----------
         X : pandas.DataFrame or numpy.ndarray
-            Wide input table with one row per character and one column
-            per dialect feature.
+            Wide table of one feature, with one row per character and
+            one column per dialect.
         y : numpy.ndarray, default=None
             Ignored. This parameter exists for compatibility with the
             scikit-learn transformer API.
@@ -344,13 +355,15 @@ class KNeighborsImputer(
 class FactorizedImputer(
     sklearn.base.BaseEstimator, sklearn.base.TransformerMixin
 ):
-    """Fill the missing values of a wide pronunciation table with
+    """Fill the missing values of one pronunciation feature with
     factorized character embeddings.
 
-    Every column of the input is binary multi-hot encoded into one
-    sparse block, one block per column; the blocks are factorized into
-    one embedding per character and one embedding per distinct value
-    with the requested algorithm:
+    The imputer fills one feature at a time: the input is the wide
+    table of one feature, with one row per character and one column
+    per dialect. Every column of the input is binary multi-hot encoded
+    into one sparse block, one block per column; the blocks are
+    factorized into one embedding per character and one embedding per
+    distinct value with the requested algorithm:
 
     - ``"als"``: masked alternating least squares, where missing cells
       never influence the learned embeddings;
@@ -408,10 +421,17 @@ class FactorizedImputer(
     >>> import pandas
     >>> from sincomp.impute import FactorizedImputer
     >>> X = pandas.DataFrame(
-    ...     [["b", "p"], ["p", pandas.NA]],
-    ...     columns=["d1_initial", "d2_initial"]
+    ...     [
+    ...         ["x", "ɦ"],
+    ...         ["p", pandas.NA],
+    ...         ["ph", "ph"],
+    ...     ],
+    ...     columns=["08533_initial", "23C57_initial"],
+    ...     index=["0024", "0028", "0059"],
     ... )
-    >>> imputed = FactorizedImputer().fit_transform(X)  # doctest: +SKIP
+    >>> filled = FactorizedImputer(  # doctest: +SKIP
+    ...     algorithm="svd", n_components=2, n_neighbors=1,
+    ... ).fit_transform(X)
     """
 
     def __init__(
@@ -442,8 +462,8 @@ class FactorizedImputer(
         Parameters
         ----------
         X : pandas.DataFrame
-            Wide input table with one row per character and one column
-            per dialect feature.
+            Wide table of one feature, with one row per character and
+            one column per dialect.
         y : numpy.ndarray, default=None
             Ignored. This parameter exists for compatibility with the
             scikit-learn transformer API.
@@ -467,8 +487,8 @@ class FactorizedImputer(
         ----------
         X : pandas.DataFrame
             Wide input table in the same column structure as the data
-            used during fitting, cells holding whitespace-separated
-            values and missing values marked with ``pandas.NA``.
+            used during fitting, missing values marked with
+            ``pandas.NA``.
 
         Returns
         -------

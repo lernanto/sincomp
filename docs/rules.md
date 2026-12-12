@@ -28,22 +28,32 @@ long-form records, or it can be assembled directly:
 import pandas as pd
 
 wide = pd.DataFrame(
-    [["p", "p"], ["p", "t"], ["t", "t"], ["t", "p"]],
-    index=["c1", "c2", "c3", "c4"],
-    columns=pd.MultiIndex.from_product(
-        [["dialect-a", "dialect-b"], ["initial"]]
+    [
+        ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+        ["p", "∅", "u", "∅", "533", "ɓ", "∅ u", "ɛ", "∅", "31"],
+        ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
+    ],
+    columns=pd.MultiIndex.from_tuples(
+        [
+            ("08533", "initial"), ("08533", "medial"),
+            ("08533", "nucleus"), ("08533", "coda"), ("08533", "tone"),
+            ("23C57", "initial"), ("23C57", "medial"),
+            ("23C57", "nucleus"), ("23C57", "coda"), ("23C57", "tone"),
+        ]
     ),
+    index=["0024", "0028", "0059"],
 )
 
 from sincomp.feature_extraction import DialectCompliance
 
 rules = pd.DataFrame(
-    {
-        "feature": ["initial"],
-        "cid1": [["c1", "c2"]],
-        "cid2": [["c3", "c4"]],
-    },
-    index=["rule-1"],
+    [
+        ["initial", ["0024"], ["0028"]],
+        ["nucleus", ["0024", "0028"], ["0059"]],
+        ["tone", ["0024", "0028"], ["0059"]],
+    ],
+    columns=["feature", "cid1", "cid2"],
+    index=["rule-1", "rule-2", "rule-3"],
 )
 scores = DialectCompliance(rules).fit_transform(wide)
 ```

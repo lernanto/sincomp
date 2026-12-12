@@ -31,7 +31,13 @@ class TestFactorizer(unittest.TestCase):
     """Test the masked ALS factorization estimator."""
 
     def setUp(self):
-        self.X = make_wide()
+        self.X = make_wide().loc[
+            :,
+            pandas.IndexSlice[
+                :,
+                ["initial", "medial", "nucleus", "coda", "tone"],
+            ],
+        ]
 
     def test_lifecycle(self):
         # the estimator follows the scikit-learn lifecycle and exposes
@@ -50,7 +56,7 @@ class TestFactorizer(unittest.TestCase):
         # value, so the embedding matrix is (n_components, n_feature_values)
         names = f.get_feature_names_out()
         self.assertEqual(f.components_.shape, (4, names.shape[0]))
-        self.assertEqual(f.n_features_in_, 6)
+        self.assertEqual(f.n_features_in_, 10)
         self.assertEqual(f.n_features_out_, 4)
         self.assertGreaterEqual(f.n_iter_, 1)
 
@@ -95,7 +101,7 @@ class TestFactorizer(unittest.TestCase):
 
     def test_vocabularies_and_feature_names(self):
         f = Factorizer(n_components=2, random_state=0).fit(self.X)
-        self.assertEqual(len(f.vocabularies_), 6)
+        self.assertEqual(len(f.vocabularies_), 10)
         self.assertEqual(
             set(f.vocabularies_[0]),
             {"x", "p", "tɕh", "ph", "s", "ɕ", "f", "ʑ", "ȵ", "∅", "l", "b", "dʑ"}
@@ -104,14 +110,14 @@ class TestFactorizer(unittest.TestCase):
         self.assertEqual(names.shape[0], f.components_.shape[1])
 
     def test_flat_column_index(self):
-        X = pandas.DataFrame(
-            [["b ei 51", "p ei 24"], ["p ɔ 213", "p ɔ 53"]],
-            columns=["beijing", "guangzhou"]
-        )
-        f = Factorizer(n_components=2, random_state=0)
+        # a flat column index works like the (dialect, feature)
+        # MultiIndex of the wide table
+        X = make_wide()
+        X.columns = [f"{did}_{feature}" for did, feature in X.columns]
+        f = Factorizer(n_components=4, random_state=0)
         emb = f.fit_transform(X)
-        self.assertEqual(f.n_features_in_, 2)
-        self.assertEqual(emb.shape, (2, 2))
+        self.assertEqual(f.n_features_in_, 14)
+        self.assertEqual(emb.shape, (21, 4))
 
     def test_transform_projection(self):
         f = Factorizer(n_components=4, random_state=0).fit(self.X)
@@ -154,7 +160,7 @@ class TestFactorizer(unittest.TestCase):
     def test_unknown_row_raises(self):
         f = Factorizer(n_components=3, random_state=0).fit(self.X)
         X_unknown = pandas.DataFrame(
-            [["x y z"]], columns=self.X.columns[:1]
+            [["x y z"] * self.X.shape[1]], columns=self.X.columns
         )
         with self.assertRaises(ValueError):
             f.transform(X_unknown)
@@ -165,7 +171,9 @@ class TestFactorizer(unittest.TestCase):
 
     def test_invalid_input(self):
         X_dup = self.X.copy()
-        X_dup.columns = ["a", "a", "b", "c", "d", "e"]
+        X_dup.columns = [
+            "a", "b", "c", "d", "e", "f", "g", "h", "i", "a",
+        ]
         with self.assertRaises(ValueError):
             Factorizer().fit(X_dup)
 
@@ -220,25 +228,19 @@ class TestCharacterEmbedding(unittest.TestCase):
     """Test the truncated SVD embedding of the character encodings."""
 
     def setUp(self):
-        self.data = pandas.DataFrame(
-            [
-                ["t k", "a", "p"],
-                ["t", "a m", "p n"]
-            ],
-            index=["char1", "char2"],
-            columns=[
-                "dialect1_initial",
-                "dialect1_final",
-                "dialect2_initial"
-            ]
-        )
+        # encode the whole shared mock wide table, with flat column
+        # names as CharacterVectorizer requires
+        self.data = make_wide()
+        self.data.columns = [
+            f"{did}_{feature}" for did, feature in self.data.columns
+        ]
 
     def test_fit_transform_returns_embeddings(self):
         char_matrix = CharacterVectorizer().fit_transform(self.data)
         embedder = CharacterEmbedding(embedding_size=2)
 
         embeddings = embedder.fit_transform(char_matrix)
-        self.assertEqual(embeddings.shape, (2, 2))
+        self.assertEqual(embeddings.shape, (21, 2))
         self.assertEqual(
             len(embedder.get_feature_names_out()),
             2
@@ -251,7 +253,7 @@ class TestCharacterEmbedding(unittest.TestCase):
         transformed = embedder.transform(char_matrix)
         reconstructed = embedder.inverse_transform(transformed)
 
-        self.assertEqual(transformed.shape, (2, 2))
+        self.assertEqual(transformed.shape, (21, 2))
         self.assertEqual(reconstructed.shape, char_matrix.shape)
 
     def test_get_feature_names_out(self):

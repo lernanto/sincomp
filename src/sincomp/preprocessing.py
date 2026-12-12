@@ -22,9 +22,9 @@ def long_to_wide(
 
     Parameters
     ----------
-    data : pandas.DataFrame or Dataset
-        Long-form pronunciation records. A dataset object is accepted
-        through its ``data`` attribute.
+    data : pandas.DataFrame
+        Long-form pronunciation records, holding the ``index``,
+        ``columns`` and ``values`` columns.
     index : str, default="did"
         Column used for the output row index.
     columns : str, default="cid"
@@ -43,9 +43,6 @@ def long_to_wide(
         Wide-form table. For multiple value columns, feature names are
         placed in the second column-index level.
     """
-    if not isinstance(data, pandas.DataFrame):
-        data = data.data
-
     output = data.pivot_table(
         values,
         index=index,

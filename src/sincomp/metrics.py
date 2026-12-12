@@ -62,19 +62,16 @@ def dialect_similarities(
 
     Examples
     --------
-    Compare two dialects, each represented by three phone features:
+    Compare two dialects, each represented by five phone features:
 
     >>> import numpy as np
     >>> from sincomp.metrics import dialect_similarities
     >>> features = np.array([
-    ...     ["p", "a", "1", "p", "a", "1"],
-    ...     ["t", "a", "2", "t", "a", "2"],
-    ...     ["k", "i", "1", "k", "i", "1"],
-    ...     ["p", "u", "2", "b", "u", "2"],
-    ...     ["t", "o", "1", "t", "o", "1"],
-    ...     ["k", "e", "2", "g", "e", "2"],
-    ... ], dtype=str)
-    >>> similarities = dialect_similarities(features, feature_num=3)
+    ...     ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+    ...     ["p", "∅", "u", "∅", "533", "ɓ", "∅", "ɛ", "∅", "31"],
+    ...     ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
+    ... ])
+    >>> similarities = dialect_similarities(features, feature_num=5)
     >>> similarities.shape
     (2, 2)
     """

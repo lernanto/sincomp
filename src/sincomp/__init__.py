@@ -5,8 +5,9 @@ SinComp: a toolset for the computation and comparison of Chinese dialects.
 
 SinComp is a Python toolset for loading, cleaning and comparing the
 pronunciation data of Chinese dialects. It turns the reading
-pronunciations (initials, finals and tones) collected by fieldwork
-projects and digitized corpora into aligned, comparable feature tables,
+pronunciations (initials, medials, nuclei, codas and tones) collected
+by fieldwork projects and digitized corpora into aligned, comparable
+feature tables,
 computes dialect-to-dialect distances and similarities, learns vector
 representations of phones, characters and dialects, and simulates the
 evolution of dialect populations along a phylogenetic tree.
@@ -73,15 +74,6 @@ Plotting
     :mod:`sincomp.plot` visualizes similarity matrices, dendrograms,
     maps and the simulated phylogenies (requires the optional
     ``plot`` extra).
-
-Examples
---------
->>> import sincomp
->>> dataset = sincomp.datasets.get("MCPDict")          # doctest: +SKIP
->>> features = sincomp.preprocessing.long_to_wide(dataset.data)  # doctest: +SKIP
->>> similarities = sincomp.metrics.dialect_similarities(  # doctest: +SKIP
-...     features, metric="chi2"
-... )
 """
 
 __author__ = '黄艺华 <lernanto@foxmail.com>'

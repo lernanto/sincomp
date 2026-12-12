@@ -1446,8 +1446,20 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
 
     dataset = datasets.get(args.dataset)
     dialect_ids = select_dialects(dataset, args.dialects)
-    data = dataset.select(dialect_ids).data
-    has_character_ids = "cid" in data.columns
+    # only the pronunciation columns of the pipeline are accessed, so
+    # the raw data of a lazy dataset is loaded and its view columns
+    # joined for them alone; the written-form character column joins
+    # them when the dataset provides both it and the character IDs
+    selected = dataset.select(dialect_ids)
+    has_character_ids = True
+    try:
+        data = selected[["did", "cid", "character", *FEATURES]]
+    except KeyError:
+        try:
+            data = selected[["did", "cid", *FEATURES]]
+        except KeyError:
+            has_character_ids = False
+            data = selected[["did", "character", *FEATURES]]
     if not has_character_ids:
         # without character IDs, characters act as their own IDs
         data = data.assign(cid=data["character"])
@@ -1928,15 +1940,23 @@ def inference_cmd(args: argparse.Namespace) -> int:
         # iterate over the dialects; each dialect is selected once and
         # every recorded phone is one row, so a character with
         # several phones contributes one row per phone
-        samples = dataset.select([did]).data
-        if "cid" not in samples.columns:
+        dialect = dataset.select([did])
+        try:
+            samples = dialect[["cid", *FEATURES]]
+        except KeyError:
             # datasets without character IDs use the written form;
             # unattested written forms (e.g. the placeholder □) have no
             # character ID and cannot be predicted
-            samples = samples.assign(cid=samples["character"])
+            samples = dialect[["character", *FEATURES]] \
+                .rename(columns={"character": "cid"})
         # phones without a character cannot be aligned with the
         # reconstruction and are not predictable
         samples = samples.dropna(subset=["cid"])
+        # keep the notes of the raw data when the dataset provides them
+        try:
+            samples["note"] = dialect["note"]
+        except KeyError:
+            pass
 
         rules, predicted = inference(reconstruction, samples)
         rule_table.append({
@@ -2192,8 +2212,21 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
     else:
         pool = list(dataset.dialects.index)
 
-    data = dataset.select(pool).data
-    if "cid" not in data.columns:
+    # only the pronunciation columns of the pipeline are accessed, so
+    # the raw data of a lazy dataset is loaded and its view columns
+    # joined for them alone; the written-form character column joins
+    # them when the dataset provides both it and the character IDs
+    selected = dataset.select(pool)
+    has_character_ids = True
+    try:
+        data = selected[["did", "cid", "character", *FEATURES]]
+    except KeyError:
+        try:
+            data = selected[["did", "cid", *FEATURES]]
+        except KeyError:
+            has_character_ids = False
+            data = selected[["did", "character", *FEATURES]]
+    if not has_character_ids:
         # without character IDs, characters act as their own IDs
         data = data.assign(cid=data["character"])
     data = data.dropna(subset=["cid"])

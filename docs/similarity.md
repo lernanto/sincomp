@@ -8,26 +8,22 @@ dialect.
 ## Input layout
 
 For a NumPy input, each row represents a character. Each dialect occupies
-a contiguous block of `feature_num` columns (three by default for
-initial, final, and tone). Cells contain whitespace-separated feature
-values; empty strings represent missing values.
+a contiguous block of `feature_num` columns (five by default for
+initial, medial, nucleus, coda, and tone). Cells contain
+whitespace-separated feature values; empty strings represent missing
+values.
 
 For example, the following array contains two dialect blocks:
 
 ```python
 import numpy as np
-from itertools import product
 
 wide = np.array(
     [
-        [initial, final, tone, initial, final, tone]
-        for initial, final, tone in product(
-            ("p", "t", "k"),
-            ("a", "i", "u"),
-            ("1", "2", "3"),
-        )
+        ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
+        ["p", "∅", "u", "∅", "533", "ɓ", "∅", "ɛ", "∅", "31"],
+        ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
     ],
-    dtype=object,
 )
 ```
 
@@ -36,7 +32,7 @@ wide = np.array(
 ```python
 from sincomp.metrics import dialect_similarities
 
-scores = dialect_similarities(wide, feature_num=3, metric="chi2")
+scores = dialect_similarities(wide, feature_num=5, metric="chi2")
 print(scores.shape)  # (2, 2)
 ```
 

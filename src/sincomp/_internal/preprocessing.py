@@ -1102,9 +1102,9 @@ def features_to_vectors(features, dtype=numpy.int32):
     """Encode a wide table of whitespace-separated feature values.
 
     Each column of `features` holds whitespace-separated feature values
-    per row, e.g. the initial, final or tone of one dialect; empty
-    strings mark missing values. Every column is encoded into one binary
-    multi-hot CSR matrix through a
+    per row, e.g. the initial, medial, nucleus, coda or tone of one
+    dialect; empty strings mark missing values. Every column is
+    encoded into one binary multi-hot CSR matrix through a
     :class:`~sklearn.feature_extraction.text.CountVectorizer`. Neither
     rows nor columns are filtered, this is the responsibility of the
     caller.

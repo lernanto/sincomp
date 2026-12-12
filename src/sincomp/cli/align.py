@@ -155,10 +155,13 @@ def align_cmd(args: argparse.Namespace) -> None:
         names.append(data.name)
         dialects.append(data.dialects)
 
-        # separate datasets providing character IDs from those without
-        if "cid" in data.select(data.dialect_ids[:1]).columns:
+        # separate datasets providing character IDs from those without;
+        # only the cid column is accessed, so the raw data of a lazy
+        # dataset is loaded for it alone
+        try:
+            data.select(data.dialect_ids[:1])[["cid"]]
             withcid.append((data, data.characters["character"]))
-        else:
+        except KeyError:
             nocid.append(data)
 
     logger.info(

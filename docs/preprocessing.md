@@ -9,8 +9,9 @@ features in columns.
 
 A long table typically has one row per sample, usually a
 dialect-character record, and columns such as `did`, `cid`,
-`character`, `initial`, `final`, and `tone`. A dialect-character pair
-may have multiple samples, for example when it has multiple readings.
+`character`, `initial`, `medial`, `nucleus`, `coda`, and `tone`. A
+dialect-character pair may have multiple samples, for example when it
+has multiple readings.
 A wide table uses the selected `index` column for rows and the selected
 `columns` column for column groups. When `values` contains multiple
 fields, the output columns have levels for the selected group and
@@ -23,13 +24,17 @@ import pandas as pd
 
 long = pd.DataFrame(
     [
-        ("d1", "c1", "甲", "p", "a", "1"),
-        ("d1", "c1", "甲", "b", "a", "1"),
-        ("d1", "c2", "乙", "t", "i", "2"),
-        ("d2", "c1", "甲", "b", "a", "1"),
-        ("d2", "c2", "乙", "d", "u", "2"),
+        ("08533", "0024", "火", "x", "∅", "u", "∅", "533"),
+        ("08533", "0028", "把", "p", "∅", "u", "∅", "533"),
+        ("08533", "0059", "铺", "ph", "u", "ə", "∅", "45"),
+        ("23C57", "0024", "火", "ɦ", "u", "ɛ", "∅", "31"),
+        ("23C57", "0028", "把", "ɓ", "∅", "ɛ", "∅", "31"),
+        ("23C57", "0028", "把", "ɓ", "u", "ɛ", "∅", "31"),
     ],
-    columns=["did", "cid", "character", "initial", "final", "tone"],
+    columns=[
+        "did", "cid", "character",
+        "initial", "medial", "nucleus", "coda", "tone",
+    ],
 )
 ```
 
@@ -44,7 +49,7 @@ wide_by_character = long_to_wide(
     long,
     index="cid",
     columns="did",
-    values=["initial", "final", "tone"],
+    values=["initial", "medial", "nucleus", "coda", "tone"],
     aggfunc="first",
     fill_value="",
 )
@@ -58,7 +63,7 @@ wide_by_dialect = long_to_wide(
     long,
     index="did",
     columns="cid",
-    values=["initial", "final", "tone"],
+    values=["initial", "medial", "nucleus", "coda", "tone"],
     aggfunc="first",
     fill_value="",
 )
@@ -75,7 +80,7 @@ wide = long_to_wide(
     long,
     index="cid",
     columns="did",
-    values=["initial", "final", "tone"],
+    values=["initial", "medial", "nucleus", "coda", "tone"],
     aggfunc=lambda values: " ".join(values.dropna()),
     fill_value="",
 )
@@ -88,7 +93,8 @@ arguments of `pandas.DataFrame.pivot_table()`, including `fill_value`.
 
 ## Parameters
 
-- `data`: a long-form DataFrame or a SinComp dataset object.
+- `data`: a long-form DataFrame holding the `index`, `columns` and
+  `values` columns.
 - `index`: column in the input that becomes the output row index.
 - `columns`: column whose values define output column groups.
 - `values`: input columns to pivot; `None` retains all value columns.

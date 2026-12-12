@@ -46,7 +46,7 @@ dataset = sincomp.datasets.make_dataset(
 )
 
 wide = sincomp.preprocessing.long_to_wide(
-    dataset,
+    dataset[["cid", "did", "initial", "final", "tone"]],
     index="cid",
     columns="did",
     values=["initial", "final", "tone"],

@@ -14,75 +14,52 @@ import unittest
 
 import pandas
 
+from common import make_rules, make_wide
+
 from sincomp._internal import compare
 
 
 class TestCompare(unittest.TestCase):
     """Test the rule compliance computation of the wide feature tables."""
 
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-
-        cls.rules = pandas.DataFrame([
-            {
-                "feature": "initial",
-                "cid1": ["0024", "0028", "0046"],
-                "cid2": ["0054", "0059"],
-            }
-        ])
-
-    def _make_features(self):
-        return pandas.DataFrame(
-            [
-                ["p", "a", "1", "p", "a", "1"],
-                ["p", "a", "1", "t", "a", "1"],
-                ["t", "a", "2", "t", "a", "2"],
-                ["t", "i", "1", "p", "i", "1"],
-                ["k", "u", "2", "k", "u", "2"],
-            ],
-            columns=pandas.MultiIndex.from_tuples([
-                ("d1", "initial"),
-                ("d1", "final"),
-                ("d1", "tone"),
-                ("d2", "initial"),
-                ("d2", "final"),
-                ("d2", "tone"),
-            ]),
-            index=["0024", "0028", "0046", "0054", "0059"],
-        )
-
     def test_compliance(self):
         # the compliance of every dialect with every rule is a value
         # inside [0, 1]
-        features = self._make_features()
-        compliances = compare.compliance(features, self.rules)
+        compliances = compare.compliance(make_wide(), make_rules())
 
         self.assertIsInstance(compliances, pandas.DataFrame)
-        self.assertTupleEqual(compliances.shape, (2, 1))
+        self.assertTupleEqual(compliances.shape, (2, 7))
         self.assertGreaterEqual(compliances.min(axis=None), 0)
         self.assertLessEqual(compliances.max(axis=None), 1)
 
     def test_compliance_single_dialect(self):
-        features = self._make_features()
-        compliances = compare.compliance(features.iloc[:, :3], self.rules)
+        compliances = compare.compliance(
+            make_wide().iloc[:, :7], make_rules()
+        )
 
         self.assertIsInstance(compliances, pandas.DataFrame)
-        self.assertTupleEqual(compliances.shape, (1, 1))
+        self.assertTupleEqual(compliances.shape, (1, 7))
 
     def test_compliance_character_not_exist(self):
-        # a rule character missing from the data does not raise
-        features = self._make_features()
-        rules = self.rules.copy()
-        rules.iloc[0]["cid1"].append("0023")
-        compare.compliance(features, self.rules)
+        # a rule character missing from the data does not raise; the
+        # character 0023 is recorded by no mock dialect
+        rule = make_rules().iloc[0]
+        rules = pandas.DataFrame(
+            [{
+                "feature": rule["feature"],
+                "cid1": [*rule["cid1"], "0023"],
+                "cid2": rule["cid2"],
+            }]
+        )
+        compare.compliance(make_wide(), rules)
 
     def test_compliance_empty_character(self):
         # a rule with an empty character set yields missing compliances
-        features = self._make_features()
-        rules = self.rules.copy()
-        rules.iloc[0]["cid1"].clear()
-        compliances = compare.compliance(features, self.rules)
+        rule = make_rules().iloc[0]
+        rules = pandas.DataFrame(
+            [{"feature": rule["feature"], "cid1": [], "cid2": rule["cid2"]}]
+        )
+        compliances = compare.compliance(make_wide(), rules)
 
         self.assertTrue(compliances.isna().all(axis=None))
 

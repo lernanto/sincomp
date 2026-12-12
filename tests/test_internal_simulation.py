@@ -53,7 +53,9 @@ def small(**kwargs):
         options["n_characters"] = 300
     for count, names, size in (
         ("n_initial", "initials", 20),
-        ("n_final", "finals", 20),
+        ("n_medial", "medials", 3),
+        ("n_nucleus", "nuclei", 5),
+        ("n_coda", "codas", 5),
         ("n_tone", "tones", 8),
     ):
         if count not in kwargs and names not in kwargs:
@@ -715,12 +717,12 @@ class GenDatasetTest(unittest.TestCase):
         data = dataset._data
         self.assertTrue(data["cid"].str.fullmatch(r"c\d+").all())
         self.assertTrue((data["cid"] == data["character"]).all())
-        # phones auto-encode as i1 ... / f1 ... / t1 ... since the
-        # initial, final and tone values are real phones; the simulated
-        # finals f1 ... f20 are parsed with their index suffix absorbed,
-        # keeping only the consonant as the nucleus
+        # phones auto-encode as i1 ... / m1 ... / n1 ... / c1 ... /
+        # t1 ... with the first letter of each feature name
         self.assertTrue(data["initial"].str.fullmatch(r"i\d+").all())
-        self.assertTrue(data["nucleus"].eq("f").all())
+        self.assertTrue(data["medial"].str.fullmatch(r"m\d+").all())
+        self.assertTrue(data["nucleus"].str.fullmatch(r"n\d+").all())
+        self.assertTrue(data["coda"].str.fullmatch(r"c\d+").all())
         self.assertTrue(data["tone"].str.fullmatch(r"t\d+").all())
 
     def test_explicit_names(self):
@@ -728,7 +730,9 @@ class GenDatasetTest(unittest.TestCase):
         dataset, _ = small(
             characters=characters,
             initials=["p", "pʰ", "b"],
-            finals=["a", "o", "ə"],
+            medials=["i", "u"],
+            nuclei=["a", "o", "ə"],
+            codas=["ŋ", "k"],
             tones=["1", "2", "3", "4"],
             n_iter=2,
         )
@@ -737,7 +741,9 @@ class GenDatasetTest(unittest.TestCase):
         self.assertLessEqual(set(data["character"]), set(characters))
         self.assertTrue(data["cid"].str.fullmatch(r"c\d+").all())
         self.assertTrue(set(data["initial"]) <= {"p", "pʰ", "b"})
+        self.assertTrue(set(data["medial"]) <= {"i", "u"})
         self.assertTrue(set(data["nucleus"]) <= {"a", "o", "ə"})
+        self.assertTrue(set(data["coda"]) <= {"ŋ", "k"})
         self.assertTrue(set(data["tone"]) <= {"1", "2", "3", "4"})
 
     def test_count_disagreement_raises(self):
@@ -798,26 +804,31 @@ class GenDatasetTest(unittest.TestCase):
             "max_dialects": 2,
             "n_iter": 2,
         }
-        for missing_count, other_counts in (
-            ("n_initial", {"n_final": 5, "n_tone": 5}),
-            ("n_final", {"n_initial": 5, "n_tone": 5}),
-            ("n_tone", {"n_initial": 5, "n_final": 5}),
-        ):
+        counts = {
+            "n_initial": 5,
+            "n_medial": 5,
+            "n_nucleus": 5,
+            "n_coda": 5,
+            "n_tone": 5,
+        }
+        for missing_count in counts:
+            other_counts = {
+                k: v for k, v in counts.items() if k != missing_count
+            }
             with self.subTest(feature=missing_count):
                 with self.assertRaises(ValueError):
                     gen_dataset(**options, **other_counts)
         with self.assertRaises(ValueError):
-            gen_dataset(
-                n_initial=5, n_final=5, n_tone=5,
-                max_dialects=2, n_iter=2,
-            )
+            gen_dataset(**counts, max_dialects=2, n_iter=2)
 
     def test_explicit_name_lists_infer_counts(self):
         characters = ["甲", "乙", "丙", "丁"]
         dataset, _ = gen_dataset(
             characters=characters,
             initials=["p", "b", "m", "t", "d"],
-            finals=["a", "o", "i", "u", "e"],
+            medials=["i", "u"],
+            nuclei=["a", "o", "i", "u", "e"],
+            codas=["ŋ", "k"],
             tones=["1", "2", "3", "4", "5"],
             max_dialects=2, n_iter=2, seed=42,
         )
@@ -825,7 +836,9 @@ class GenDatasetTest(unittest.TestCase):
         data = dataset._data
         self.assertLessEqual(set(data["character"]), set(characters))
         self.assertTrue(set(data["initial"]) <= {"p", "b", "m", "t", "d"})
+        self.assertTrue(set(data["medial"]) <= {"i", "u"})
         self.assertTrue(set(data["nucleus"]) <= {"a", "o", "i", "u", "e"})
+        self.assertTrue(set(data["coda"]) <= {"ŋ", "k"})
         self.assertTrue(set(data["tone"]) <= {"1", "2", "3", "4", "5"})
 
     def test_validation(self):

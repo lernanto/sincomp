@@ -20,8 +20,16 @@ import pandas as pd
 from sincomp.impute import KNeighborsImputer
 
 wide = pd.DataFrame(
-    [["b", "ei", "51"], ["p", "ɔ", pd.NA]],
-    columns=["d1_initial", "d1_final", "d1_tone"],
+    [
+        ["x", "∅", "u", "∅", "533"],
+        ["p", "∅", "u", "∅", pd.NA],
+        ["ph", "u", "ə", "∅", "45"],
+    ],
+    columns=[
+        "08533_initial", "08533_medial", "08533_nucleus",
+        "08533_coda", "08533_tone",
+    ],
+    index=["0024", "0028", "0059"],
 )
 filled = KNeighborsImputer(n_neighbors=1).fit_transform(wide)
 ```
@@ -45,8 +53,13 @@ are left unchanged.
 from sincomp.impute import FactorizedImputer
 
 wide = pd.DataFrame(
-    [["b ei 51", "p ei 24"], ["p ɔ 213", pd.NA]],
-    columns=["d1_initial", "d1_final"],
+    [
+        ["x ∅ u ∅ 533", "ɦ u ɛ ∅ 31"],
+        ["p ∅ u ∅ 533", pd.NA],
+        ["ph u ə ∅ 45", "ph ∅ u ∅ 44"],
+    ],
+    columns=["08533", "23C57"],
+    index=["0024", "0028", "0059"],
 )
 filled = FactorizedImputer(
     algorithm="svd",

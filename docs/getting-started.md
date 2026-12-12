@@ -11,7 +11,9 @@ import sincomp.preprocessing
 
 dataset = sincomp.datasets.make_dataset(
     initials=["p", "t", "k"],
-    finals=["a", "i", "u"],
+    medials=["i", "u"],
+    nuclei=["a", "i", "u"],
+    codas=["n", "k"],
     tones=["1", "2", "3"],
     n_characters=27,
     n_dialects=5,
@@ -20,17 +22,19 @@ dataset = sincomp.datasets.make_dataset(
 )
 
 wide = sincomp.preprocessing.long_to_wide(
-    dataset,
+    dataset[[
+        "cid", "did", "initial", "medial", "nucleus", "coda", "tone",
+    ]],
     index="cid",
     columns="did",
-    values=["initial", "final", "tone"],
+    values=["initial", "medial", "nucleus", "coda", "tone"],
     aggfunc=lambda values: " ".join(values.dropna()),
     fill_value="",
 )
 
 similarities = sincomp.metrics.dialect_similarities(
     wide.to_numpy(dtype=object),
-    feature_num=3,
+    feature_num=5,
 )
 print(similarities.shape)
 ```

@@ -4,8 +4,6 @@ import argparse
 import os
 from typing import Sequence
 
-import pandas
-
 from .. import datasets
 from ..metrics import dialect_similarities
 from ..preprocessing import long_to_wide
@@ -35,17 +33,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _load_dataset(value: str):
-    """Load a registered dataset, CSV file, or dataset directory."""
-
-    try:
-        return getattr(datasets, value), value
-    except AttributeError:
-        if os.path.isdir(value):
-            return datasets.get(value), os.path.basename(value)
-        return pandas.read_csv(value, dtype=str), os.path.splitext(os.path.basename(value))[0]
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the similarity command-line interface."""
 
@@ -53,12 +40,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     methods = (args.method,) if args.method else ("chi2", "entropy")
 
     for value in args.dataset:
-        data, name = _load_dataset(value)
+        data = datasets.get(value)
+        if data is None:
+            raise SystemExit(f"unknown dataset: {value}")
+
+        name = data.name
+        # only the columns read by the pivot are accessed, so the raw
+        # data is loaded and the view columns joined for them alone
+        data = data[[
+            "cid", "did", "initial", "medial", "nucleus", "coda", "tone",
+        ]]
         data = long_to_wide(
             data,
             index="cid",
             columns="did",
-            values=["initial", "final", "tone"],
+            values=["initial", "medial", "nucleus", "coda", "tone"],
             aggfunc="first",
         ).fillna("")
 

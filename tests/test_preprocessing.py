@@ -22,7 +22,9 @@ class TestLongToWide(unittest.TestCase):
             data,
             index="cid",
             columns="did",
-            values=["initial", "final", "tone"],
+            values=[
+                "initial", "medial", "nucleus", "coda", "tone",
+            ],
             aggfunc="first",
         )
 
@@ -30,7 +32,7 @@ class TestLongToWide(unittest.TestCase):
         self.assertEqual(wide.columns.nlevels, 2)
         self.assertListEqual(
             sorted(set(wide.columns.get_level_values(1))),
-            ["final", "initial", "tone"],
+            ["coda", "initial", "medial", "nucleus", "tone"],
         )
 
 

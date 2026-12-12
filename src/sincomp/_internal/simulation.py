@@ -3,7 +3,8 @@
 
 The simulation starts from one ancestor dialect of ``n_characters``
 characters, each carrying one value of every feature — a segment
-type such as initial, final or tone. The ancestor samples its value
+type such as initial, medial, nucleus, coda or tone. The ancestor
+samples its value
 inventories from Dirichlet distributions: for each feature, a
 1-of-m distribution over its ``m`` values is drawn from
 ``Dirichlet(alpha)`` and every character independently samples its
@@ -85,8 +86,8 @@ from . import dataset
 
 logger = logging.getLogger(__name__)
 
-# the features of the initial-final-tone wrapper
-FEATURES = ("initial", "final", "tone")
+# the features of the five-feature wrapper of gen_dataset
+FEATURES = ("initial", "medial", "nucleus", "coda", "tone")
 
 
 def _as_rng(seed: int | numpy.random.Generator | None) -> numpy.random.Generator:
@@ -811,12 +812,16 @@ def sample_chars(
 
 def gen_dataset(
     n_initial: int | None = None,
-    n_final: int | None = None,
+    n_medial: int | None = None,
+    n_nucleus: int | None = None,
+    n_coda: int | None = None,
     n_tone: int | None = None,
     n_characters: int | None = None,
     characters: list[str] | None = None,
     initials: list[str] | None = None,
-    finals: list[str] | None = None,
+    medials: list[str] | None = None,
+    nuclei: list[str] | None = None,
+    codas: list[str] | None = None,
     tones: list[str] | None = None,
     n_dialects: int | None = None,
     n_iter: int = 5,
@@ -829,22 +834,29 @@ def gen_dataset(
     sample_dirichlet_alpha: float = 1.0,
     seed: int | numpy.random.Generator | None = None,
 ) -> tuple[dataset.Dataset, pandas.DataFrame]:
-    """Simulate dialects with the initial, final and tone features.
+    """Simulate dialects with the five pronunciation features.
 
     A thin wrapper of :func:`gen_dialects` and :func:`sample_chars`
-    for the common three-feature case: the features are fixed to
-    initial, final and tone, the sampled records of the modern
-    dialects are packed into a dataset, and unnamed phones default to
-    ``i1 ...``, ``f1 ...`` and ``t1 ...``.
+    for the common five-feature case: the features are fixed to
+    initial, medial, nucleus, coda and tone, the sampled records of
+    the modern dialects are packed into a dataset, and unnamed phones
+    default to ``i1 ...``, ``m1 ...``, ``n1 ...``, ``c1 ...`` and
+    ``t1 ...``.
 
     Parameters
     ----------
     n_initial : int | None
         Number of phones of the initial feature; inferred from
         ``initials`` when omitted.
-    n_final : int | None
-        Number of phones of the final feature; inferred from
-        ``finals`` when omitted.
+    n_medial : int | None
+        Number of phones of the medial feature; inferred from
+        ``medials`` when omitted.
+    n_nucleus : int | None
+        Number of phones of the nucleus feature; inferred from
+        ``nuclei`` when omitted.
+    n_coda : int | None
+        Number of phones of the coda feature; inferred from ``codas``
+        when omitted.
     n_tone : int | None
         Number of phones of the tone feature; inferred from ``tones``
         when omitted.
@@ -857,9 +869,15 @@ def gen_dataset(
     initials : list[str] | None
         The phone names of the initial feature; required when
         ``n_initial`` is omitted.
-    finals : list[str] | None
-        The phone names of the final feature; required when
-        ``n_final`` is omitted.
+    medials : list[str] | None
+        The phone names of the medial feature; required when
+        ``n_medial`` is omitted.
+    nuclei : list[str] | None
+        The phone names of the nucleus feature; required when
+        ``n_nucleus`` is omitted.
+    codas : list[str] | None
+        The phone names of the coda feature; required when ``n_coda``
+        is omitted.
     tones : list[str] | None
         The phone names of the tone feature; required when
         ``n_tone`` is omitted.
@@ -885,9 +903,9 @@ def gen_dataset(
         phone distribution; smaller values concentrate the characters
         on fewer phones.
     transition_matrices : list[numpy.ndarray | None] | None
-        Transition probability matrices for the initial, final and
-        tone inventories, in that order. Each matrix follows the
-        format described by :func:`gen_dialects`.
+        Transition probability matrices for the initial, medial,
+        nucleus, coda and tone inventories, in that order. Each matrix
+        follows the format described by :func:`gen_dialects`.
     sample_beta_alpha : float, default=5.0
         First shape parameter of the coverage beta distribution of
         :func:`sample_chars`; the mean coverage of every modern
@@ -907,7 +925,8 @@ def gen_dataset(
     tuple[dataset.Dataset, pandas.DataFrame]
         The sampled records of the modern dialects as a dataset of
         long-form rows with the ``did``, ``cid``, ``character``,
-        ``initial``, ``final`` and ``tone`` columns, and the
+        ``initial``, ``medial``, ``nucleus``, ``coda`` and ``tone``
+        columns, and the
         phylogenetic tree as a DataFrame holding the ``did`` of every
         recorded dialect plus the dialect IDs of its ``parent``,
         ``left`` and ``right`` and the ``changed_feature``,
@@ -924,7 +943,8 @@ def gen_dataset(
     """
 
     logger.info(
-        "generating an initial-final-tone dataset with %s characters",
+        "generating an initial-medial-nucleus-coda-tone dataset "
+        "with %s characters",
         len(characters) if characters is not None
         else n_characters,
     )
@@ -932,8 +952,10 @@ def gen_dataset(
     inventories = []
     for size, names, feature in (
         (n_initial, initials, FEATURES[0]),
-        (n_final, finals, FEATURES[1]),
-        (n_tone, tones, FEATURES[2]),
+        (n_medial, medials, FEATURES[1]),
+        (n_nucleus, nuclei, FEATURES[2]),
+        (n_coda, codas, FEATURES[3]),
+        (n_tone, tones, FEATURES[4]),
     ):
         if names is not None:
             names = [str(phone) for phone in names]
@@ -950,7 +972,7 @@ def gen_dataset(
                     f"count or phone list"
                 )
             # unnamed phones auto-encode with the first letter of the
-            # feature name: i1 ..., f1 ..., t1 ...
+            # feature name: i1 ..., m1 ..., n1 ..., c1 ..., t1 ...
             names = [
                 f"{feature[0]}{i + 1}" for i in range(size)
             ]

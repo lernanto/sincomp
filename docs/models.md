@@ -19,15 +19,21 @@ import numpy as np
 from sincomp.nn import BilinearEncoder, Processor
 
 processor = Processor(
-    dialect_vocabs=[["dialect-a", "dialect-b"]],
-    char_vocabs=[["c1", "c2"]],
-    target_vocabs=[["p", "t"], ["a", "i"], ["1", "2"]],
+    dialect_vocabs=[["08533", "23C57"]],
+    char_vocabs=[["火", "把"]],
+    target_vocabs=[
+        ["x", "p", "tɕh"],
+        ["∅", "i", "u"],
+        ["u", "ə", "ɒ"],
+        ["∅", "ŋ", "ʔ"],
+        ["533", "45", "334"],
+    ],
 )
 
 dialect_ids, character_ids, target_ids = processor(
-    np.array([["dialect-a"]]),
-    np.array([["c1"]]),
-    np.array([["p", "a", "1"]]),
+    np.array([["08533"]]),
+    np.array([["火"]]),
+    np.array([["x", "∅", "u", "∅", "533"]]),
 )
 
 model = BilinearEncoder(
