@@ -55,6 +55,16 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
         default=32,
         help="size of the character embeddings used to align polyphones",
     )
+    parser.add_argument(
+        "--features",
+        nargs="+",
+        default=["initial", "medial", "nucleus", "coda", "tone"],
+        help=(
+            "Segment features to encode for the alignment, one column "
+            "per feature in the dialect data; defaults to the five "
+            "segment features."
+        )
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -134,8 +144,8 @@ def align_cmd(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed command-line arguments with the attributes ``datasets``
         (names or paths of the datasets to align), ``embedding_size``,
-        ``prefix``, ``charmap_output``, ``character_output`` and
-        ``dialect_output``.
+        ``features``, ``prefix``, ``charmap_output``,
+        ``character_output`` and ``dialect_output``.
 
     Returns
     -------
@@ -178,10 +188,15 @@ def align_cmd(args: argparse.Namespace) -> None:
         index=pandas.MultiIndex.from_frame(dialects[["dataset", "old_did"]])
     )
 
-    # align the polyphones and build the old-to-new character ID mapping
+    # align the polyphones and build the old-to-new character ID mapping;
+    # the datasets are reduced to the selected feature columns before
+    # the call, as the alignment encodes every other column as a feature
     names = [d.name for d, _ in withcid]
     logger.info(f"align datasets {', '.join(names)}...")
-    chars, charmaps = align(*withcid, embedding_size=args.embedding_size)
+    chars, charmaps = align(
+        *[(d[["did", "cid", *args.features]], c) for d, c in withcid],
+        embedding_size=args.embedding_size
+    )
 
     chars = chars.set_index(chars.index.astype(str).rename("cid")) \
         .rename(columns=dict(enumerate(names)))
@@ -199,13 +214,20 @@ def align_cmd(args: argparse.Namespace) -> None:
     # merge the aligned datasets under the new dialect and character IDs
     # into a single base dataset
     base = pandas.concat(
-        [d.loc[:, ["initial", "final", "tone"]].assign(
+        [d.loc[:, list(args.features)].assign(
             did=dialect_map[n][d.loc[:, "did"]].values,
             cid=charmap[n].reindex(d.loc[:, "cid"]).values
         ) for (d, _), n in zip(withcid, names)],
         axis=0,
         ignore_index=True
-    ).dropna(subset=["did", "cid", "initial", "final", "tone"])
+    ).dropna(subset=["did", "cid", *args.features])
+    # the datasets without character IDs are reduced to the written
+    # forms and the selected feature columns before the annotation
+    nocid = [
+        [data[["did", "character", *args.features]]
+         for _, data in dataset.items()]
+        for dataset in nocid
+    ]
     label_list = align_no_cid(
         base,
         chars["simplified"],
@@ -346,8 +368,8 @@ def evaluate_cmd(args: argparse.Namespace) -> dict[str, float] | None:
     ----------
     args : argparse.Namespace
         Parsed command-line arguments with the attributes ``datasets``
-        (a single-element sequence naming the dataset to evaluate) and
-        ``embedding_size``.
+        (a single-element sequence naming the dataset to evaluate),
+        ``embedding_size`` and ``features``.
 
     Returns
     -------
@@ -381,9 +403,12 @@ def evaluate_cmd(args: argparse.Namespace) -> dict[str, float] | None:
 
         chars1 = chars.reindex(data1.loc[:, "cid"].dropna().unique()).dropna()
         chars2 = chars.reindex(data2.loc[:, "cid"].dropna().unique()).dropna()
+        # the two halves are reduced to the selected feature columns
+        # before the alignment, as the alignment encodes every other
+        # column as a feature
         _, (chars1, chars2) = align(
-            (data1, chars1),
-            (data2, chars2),
+            (data1[["did", "cid", *args.features]], chars1),
+            (data2[["did", "cid", *args.features]], chars2),
             embedding_size=args.embedding_size
         )
 
@@ -425,10 +450,13 @@ def evaluate_cmd(args: argparse.Namespace) -> dict[str, float] | None:
 
         chars1 = chars.reindex(data1.loc[:, "cid"].dropna().unique()).dropna()
         results, = align_no_cid(
-            data1,
+            data1[["did", "cid", *args.features]],
             chars1,
             None,
-            data2,
+            [
+                data[["did", "character", *args.features]]
+                for _, data in data2.items()
+            ],
             embedding_size=args.embedding_size
         )
         labels = numpy.concatenate([lab for lab, _, _ in results], axis=0)
