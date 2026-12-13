@@ -1404,6 +1404,11 @@ class TestReconstructCli(unittest.TestCase):
             "\n".join(logs.output),
             r"accuracy: \{'initial': '[0-9]\.\d{4}'",
         )
+        # the whole-pronunciation accuracy of the trial is logged too
+        self.assertRegex(
+            "\n".join(logs.output),
+            r"'all': '[0-9]\.\d{4}'",
+        )
         # the summary reports the mean and the standard deviation of
         # every feature over all trial and dialect accuracies
         text = output.getvalue()
@@ -1437,6 +1442,8 @@ class TestReconstructCli(unittest.TestCase):
         self.assertRegex(accuracy_report, r"(?m)^mean\s+")
         self.assertRegex(accuracy_report, r"(?m)^std\s+")
         self.assertRegex(accuracy_report, r"\d\.\d{4}")
+        # the whole-pronunciation accuracy is reported as an all column
+        self.assertIn("all", accuracy_report.splitlines()[0])
         self.assertLess(
             text.index("Cluster and phoneme counts per trial:"),
             text.index(
