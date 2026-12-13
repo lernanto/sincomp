@@ -44,18 +44,27 @@ def preprocess_chars(
     numpy.ndarray[str] | None
 ]:
     """
-    把数据集长表预处理成宽表
+    Build the character lists of a dataset from its long-form table.
 
-    Parameters:
-        dataset: 数据集长表，必须包含字段 cid, initial, final, tone，
-            如果 `chars` 为空，还必须包含 character 字段用于生成字表
-        chars: cid 到字形的映射表，以 cid 为索引，在不包含索引的情况下，默认索引为从 0 开始编号
+    Parameters
+    ----------
+    dataset : pandas.DataFrame
+        Long-form table holding the ``cid`` column, and the
+        ``character`` column when ``chars`` is None.
+    chars : pandas.Series or numpy.ndarray of str, optional
+        Mapping of the character IDs to the written forms, indexed by
+        ``cid``, or indexed from 0 when it carries no index. Built
+        from ``dataset`` when None.
 
-    Returns:
-        matrix: 数据集变换并编码后的特征矩阵列表，每行代表一个字
-        cids: transformed 中包含的字的 ID，顺序和 `matrix` 相同
-        simplified: transformed 中包含的字表的简体
-        traditional: transformed 中包含的字表的繁体，如原始字表未提供繁体，则为空
+    Returns
+    -------
+    cids : numpy.ndarray
+        Character IDs of the character table.
+    simplified : numpy.ndarray of str
+        Simplified written forms, aligned with ``cids``.
+    traditional : numpy.ndarray of str or None
+        Traditional written forms, aligned with ``cids``; None when
+        the written forms are already simplified.
     """
 
     if chars is None:
@@ -160,31 +169,50 @@ def polyphone_embs_svd(
     embedding_size: int = 32
 ) -> list[numpy.ndarray[float]]:
     """
-    使用 SVD 矩阵分解求解多音字的字向量
+    Solve the character vectors of the polyphones with truncated SVD.
 
-    Parameters:
-        data: 方言数据集列表，每个元素为数据集长表，必须包含字段 did, cid, initial, final, tone
-        monophones, polyphones: `align_chars` 的返回值
-        embedding_size: 矩阵分解使用的字音向量长度
+    Parameters
+    ----------
+    data : list of pandas.DataFrame
+        Long-form pronunciation tables, one per dataset, each holding
+        the ``did`` and ``cid`` columns and the pronunciation feature
+        columns to encode; every column other than ``did``, ``cid``
+        and ``character`` counts as a feature.
+    monophones : pandas.DataFrame
+        The aligned monophone table returned by :func:`align_chars`.
+    polyphones : list of pandas.DataFrame
+        The polyphone tables returned by :func:`align_chars`, aligned
+        with ``data``.
+    embedding_size : int, default=32
+        Length of the character vectors.
 
-    Returns:
-        polyphone_embs: 多音字向量列表，每个元素为 `polyphones` 对应位置的多音字向量
+    Returns
+    -------
+    polyphone_embs : list of numpy.ndarray
+        The character vectors of the polyphones, one element per
+        dataset, aligned with ``polyphones``.
 
-    1. 取所有数据集中单音字，按字拼接为一个大特征矩阵
-    2. 对上述矩阵执行矩阵分解，得到变换矩阵
-    3. 分别对每个数据集中的多音字，使用上一步得到的变换矩阵执行矩阵分解降维，得到字音向量
+    The monophones of all datasets are encoded and concatenated into
+    one matrix, factorized with truncated SVD; the polyphones of each
+    dataset are projected onto its factor of the decomposition by
+    solving the least squares problem.
     """
 
     assert len(data) == len(polyphones)
 
-    # 把每个数据集长表转换成宽表
+    # Pivot each dataset into a wide table of one column per dialect
+    # and feature; the aggregation yields missing values for the
+    # groups without any observed value
     data = [d.pivot_table(
-        ["initial", "final", "tone"],
-        index='cid',
-        columns='did',
-        aggfunc=lambda x: ' '.join(x.dropna()),
+        [c for c in d.columns if c not in ("did", "cid", "character")],
+        index="cid",
+        columns="did",
+        aggfunc=lambda x: " ".join(x.dropna()) or numpy.nan,
         sort=False,
+        dropna=False,
     ) for d in data]
+    # a column without any observed value cannot be encoded
+    data = [d.loc[:, d.count(axis=0) > 0] for d in data]
 
     # 先用对齐的单音字构造包含所有数据集的读音编码矩阵
     monophones = monophones.dropna(subset=range(len(data)))
@@ -235,32 +263,62 @@ def align(
     distance_threshold: float = 10
 ) -> tuple[pandas.DataFrame, list[pandas.Series]]:
     """
-    根据读音对齐多个方言数据集中的多音字
+    Align the polyphones of several datasets by pronunciation.
 
-    Parameters:
-        datasets: 数据集的列表，每个数据集为如下的二元组：
-            - dataset: 方言读音数据集长表，必须包含字段 did, cid, initial, final, tone，
-                如果 `chars` 为空，还必须包含 character 字段用于生成字表
-            - chars: cid 到字形的映射表，以 cid 为索引，在不包含索引的情况下，默认索引为从 0 开始编号。
-                在多音字的情况下，会包含重复的字
-        encoder: 求字向量算法：
-            - svd: SVD 矩阵分解
-            - mf: 带缺失值的矩阵分解
-        embedding_size: 矩阵分解使用的字音向量长度
-        metric: 计算字向量距离的函数，接受1个参数，为 char_num * embedding_size 的矩阵，
-            返回 char_num * char_num 的距离矩阵
-        distance_threshold: 距离均值小于该值的两组字会合为一类
+    Parameters
+    ----------
+    datasets : sequence of tuple
+        The datasets to align, each a ``(dataset, chars)`` tuple:
 
-    Returns:
-        chars: 对齐后的字表，每行为一个字，以新的字 ID 为索引，包含如下列：
-            - simplified: 该字的简体，一般不为空
-            - traditional: 该字的繁体，所有数据集都未提供该字的繁体时为空
-            - 0, 1, ...: 该字在每个数据集的字 ID，为空表示数据集不包含该字
-        charmaps: 字映射表的列表，顺序和 datasets 一致。索引为 cid，值为新字 ID
+        - dataset : pandas.DataFrame
+            Long-form pronunciation table holding the ``did`` and
+            ``cid`` columns and the pronunciation feature columns to
+            encode; every column other than ``did``, ``cid`` and
+            ``character`` counts as a feature, and the ``character``
+            column is additionally required when ``chars`` is None.
+        - chars : pandas.Series or numpy.ndarray of str
+            Mapping of the character IDs to the written forms,
+            indexed by ``cid``, or indexed from 0 when it carries no
+            index; polyphones appear repeatedly.
 
-    1. 初始先对其所有数据集中的单音字，多音字不对齐，即每个数据集的每个多音字都看作一个单独的字
-    2. 对上述拼接的数据集执行矩阵分解，得到每个字的向量
-    3. 使用多音字的向量执行聚类，不同数据集的字 ID 属于同一个类的即为同一个字
+    encoder : {"svd", "fm"}, default="svd"
+        Algorithm computing the character vectors: ``svd`` for the
+        truncated SVD, ``fm`` for the factorization machine handling
+        missing values.
+    embedding_size : int, default=32
+        Length of the character vectors.
+    metric : callable
+        Function computing the distance matrix; it accepts the matrix
+        of the character vectors of shape
+        ``char_num * embedding_size`` and returns the distance matrix
+        of shape ``char_num * char_num``. Defaults to
+        :func:`sklearn.metrics.pairwise.euclidean_distances`.
+    distance_threshold : float, default=10
+        Two polyphone vectors merge into one character when their
+        average distance is below this value.
+
+    Returns
+    -------
+    chars : pandas.DataFrame
+        The aligned character table, one row per character, indexed
+        by the new character IDs, holding the columns:
+
+        - simplified: the simplified written form, usually not empty
+        - traditional: the traditional written form, empty when no
+          dataset provides it
+        - 0, 1, ...: the character ID in each dataset, empty when the
+          dataset does not contain the character
+
+    charmaps : list of pandas.Series
+        The old-to-new character ID mapping tables, aligned with
+        ``datasets``; indexed by the old character IDs, valued by the
+        new ones.
+
+    The monophones are aligned first, while every polyphone of every
+    dataset starts as a separate character. The encoded monophones
+    are factorized into character vectors, and the polyphone vectors
+    are clustered so that the character IDs of different datasets in
+    one cluster denote the same character.
     """
 
     max_dist = numpy.finfo(numpy.float32).max
@@ -291,7 +349,11 @@ def align(
             cids = charmap.loc[:, i].dropna()
             m = pandas.Series(cids.index, index=cids)
 
-            newd = d.loc[:, ['initial', 'final', 'tone']].copy()
+            newd = d.loc[
+                :,
+                [c for c in d.columns
+                 if c not in ("did", "cid", "character")],
+            ].copy()
             # 方言 ID 增加数据集前缀，避免重复
             newd.insert(0, 'did', str(i) + d.loc[:, 'did'])
             newd.insert(1, 'cid', d.loc[:, 'cid'].map(m))
@@ -300,13 +362,19 @@ def align(
         data = pandas.concat(data, axis=0, ignore_index=True).dropna()
 
         # 矩阵分解计算多音字向量
+        # Pivot the data into a wide table of one column per dialect
+        # and feature; the aggregation yields missing values for the
+        # groups without any observed value
         wide = data.pivot_table(
-            ["initial", "final", "tone"],
+            [c for c in data.columns if c not in ("did", "cid")],
             index="cid",
             columns="did",
-            aggfunc=lambda x: " ".join(x.dropna()),
+            aggfunc=lambda x: " ".join(x.dropna()) or numpy.nan,
             sort=False,
+            dropna=False,
         )
+        # the columns without any observed value cannot be encoded
+        wide = wide.loc[:, wide.count(axis=0) > 0]
         vectors, _ = preprocessing.features_to_vectors(wide.fillna(""))
         embs, _, _ = factorize.als(
             vectors,
@@ -434,28 +502,50 @@ def align_no_cid(
     embedding_size: int = 32
 ) -> list[list[tuple[numpy.ndarray, numpy.ndarray[str], numpy.ndarray[str]]]]:
     """
-    把没有字 ID 的数据集中的多音字对齐到基础数据集的字 ID
+    Align the polyphones of datasets without character IDs to the
+    character IDs of a base dataset.
 
-    Parameters:
-        base: 基础数据集，为方言读音数据集长表，必须包含字段 did, cid, initial, final, tone
-        simplified: base 中对应字的简体，多音字会出现多次。如类型为 pandas.Series，则索引为字 ID
-        traditional: base 中对应字的繁体，为空的情况下只支持根据简体对齐
-        datasets: 待对齐的无字 ID 数据集列表，每个元素为一个数据集，
-            必须包含 did, initial, final, tone 字段
-        encoder: 求字向量算法：
-            - svd: SVD 矩阵分解
-            - mf: 带缺失值的矩阵分解
-        embedding_size: 指定编码字向量的大小
+    Parameters
+    ----------
+    base : pandas.DataFrame
+        Long-form pronunciation table of the base dataset, holding
+        the ``did`` and ``cid`` columns and the pronunciation feature
+        columns to encode; every column other than ``did``, ``cid``
+        and ``character`` counts as a feature.
+    simplified : numpy.ndarray or pandas.Series of str
+        Simplified written forms of the base characters, with the
+        polyphones appearing repeatedly; indexed by the character IDs
+        when a pandas.Series.
+    traditional : numpy.ndarray or pandas.Series of str, optional
+        Traditional written forms of the base characters; the
+        alignment relies on the simplified forms alone when None.
+    datasets : sequence of dataset
+        The datasets without character IDs to align, each an iterable
+        of per-dialect long-form tables holding the ``character``
+        column and the pronunciation feature columns.
+    encoder : {"svd", "fm"}, default="svd"
+        Algorithm computing the base character vectors, see
+        :func:`align`.
+    embedding_size : int, default=32
+        Length of the character vectors.
 
-    Returns:
-        results: 标注结果列表，长度和 datasets 相同，每个元素又是一个列表，长度为对应数据集的方言数。
-            每个元素为如下三元组：
-            - labels: 标注的字 ID 列表，长度等于该方言的记录数。内容为该数据集的每条记录对应 chars 中字的位置，
-                如 chars 为 pandas.Series，则为字 ID，如在 chars 中不存在该字形，则为 -1 或 None
-            - simplified: labels 对应位置的字的简体，如原始数据集没有提供简体，由原始字形转换得出
-            - traditional: labels 对应位置的字的繁体，如原始数据集没有提供繁体，由原始字形转换得出
+    Returns
+    -------
+    results : list
+        The annotation results, one element per dataset, each a list
+        of one tuple per dialect of the dataset:
 
-    先把基础数据集降维编码成字向量，在对每个数据集中每个方言应用 annotate 标注多音字。
+        - labels: the position in ``chars`` of each record, or the
+          character ID when ``simplified`` is a pandas.Series; -1 or
+          None when the written form is missing from the base
+          characters
+        - simplified: the simplified written forms of the labels,
+          converted from the original forms when absent
+        - traditional: the traditional written forms of the labels,
+          converted from the original forms when absent
+
+    The base dataset is encoded into character vectors, then every
+    dialect of every dataset is annotated with :func:`annotate`.
     """
 
     assert simplified is not None
@@ -463,11 +553,12 @@ def align_no_cid(
     # Pivot the base dataset into a wide table holding one cell per
     # dialect component; polyphones hold multiple values in one cell
     wide = base.pivot_table(
-        ["initial", "final", "tone"],
+        [c for c in base.columns if c not in ("did", "cid", "character")],
         index="cid",
         columns="did",
-        aggfunc=lambda x: " ".join(x.dropna()),
+        aggfunc=lambda x: " ".join(x.dropna()) or numpy.nan,
         sort=False,
+        dropna=False,
     )
 
     # Encode the base dataset into character vectors
@@ -510,6 +601,8 @@ def align_no_cid(
 
         cids = numpy.asarray(wide.index)
     else:
+        # the columns without any observed value cannot be encoded
+        wide = wide.loc[:, wide.count(axis=0) > 0]
         vectors, _ = preprocessing.features_to_vectors(wide.fillna(""))
         char_embs, _, _ = factorize.als(
             vectors,
@@ -546,12 +639,15 @@ def align_no_cid(
                     chars = traditional
                     data_chars = trad
 
+            columns = [
+                c for c in data.columns
+                if c not in ("did", "cid", "character")
+            ]
             l = annotate(
                 char_embs,
                 chars,
-                data[['initial', 'final', 'tone']].dropna(axis=1, how='all') \
-                    .fillna(''),
-                data_chars.fillna('')
+                data[columns].dropna(axis=1, how="all").fillna(""),
+                data_chars.fillna("")
             )
             # 输入字表含有字 ID，把位置转成字 ID
             if isinstance(chars, pandas.Series):

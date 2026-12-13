@@ -30,7 +30,10 @@ class TestAlign(unittest.TestCase):
         # the two sample tables come straight from the in-memory mock
         # data with characters attached
         self.data1, self.data2 = [
-            data[["did", "cid", "character", "initial", "final", "tone"]]
+            data[[
+                "did", "cid", "character", "initial", "medial",
+                "nucleus", "coda", "tone",
+            ]]
             for data in gen_long_with_characters()
         ]
         self.tables2 = [
