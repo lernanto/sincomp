@@ -32,8 +32,9 @@ evaluate
     k-fold splits of the dialect pool and character set. Each trial
     reconstructs from training dialects and characters, then predicts
     phones for held-out samples. Reports per-trial cluster and phoneme
-    counts, per-trial dialect-averaged accuracies, and overall accuracy
-    means and standard deviations.
+    counts, per-trial dialect-averaged accuracies per feature and over
+    whole pronunciations, and overall accuracy means and standard
+    deviations.
 
 All commands accept a flat JSON ``--config`` file whose keys are
 command-line option names without leading dashes. Each command uses
@@ -2265,9 +2266,13 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
     and for every dialect of the test fold a phone classifier is
     trained on the training characters and predicts the phones of the
     test characters from their reconstructed phonemes. Every trial and
-    dialect contributes one accuracy per feature. Per-trial means over
-    dialects and the mean and standard deviation over all trial-dialect
-    accuracies are reported to the standard output; individual
+    dialect contributes one accuracy per feature and one
+    whole-pronunciation accuracy: a sample counts as correct only when
+    every feature is predicted correctly, and samples missing any
+    recorded or predicted feature are excluded from it. Per-trial means
+    over dialects and the mean and standard deviation over all
+    trial-dialect accuracies are reported to the standard output;
+    individual
     trial-dialect accuracies are logged at debug level. The number of
     clusters and phonemes per feature is printed for every trial before
     the accuracy summary.
@@ -2423,21 +2428,33 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
             _, predicted = inference(reconstruction, train_rows, features)
             predicted_rows = predicted.reindex(test_rows["cid"].to_numpy())
             row = {"trial": trial, "did": did}
+            masks = []
+            matches = []
             for feature in features:
                 mask = (
                     predicted_rows[feature].notna().to_numpy()
                     & test_rows[feature].notna().to_numpy()
                 )
+                masks.append(mask)
+                match = (
+                    predicted_rows[feature].to_numpy()
+                    == test_rows[feature].to_numpy()
+                )
+                matches.append(match)
                 row[feature] = (
-                    float(
-                        (
-                            predicted_rows.loc[mask, feature].to_numpy()
-                            == test_rows.loc[mask, feature].to_numpy()
-                        ).mean()
-                    )
+                    float(match[mask].mean())
                     if mask.any()
                     else float("nan")
                 )
+            # whole-pronunciation accuracy: a sample counts as correct
+            # only when every feature is predicted correctly; samples
+            # missing any recorded or predicted feature are excluded
+            scored = numpy.logical_and.reduce(masks)
+            row["all"] = (
+                float(numpy.logical_and.reduce(matches)[scored].mean())
+                if scored.any()
+                else float("nan")
+            )
             rows.append(row)
             logger.debug(
                 "trial %d (dialect fold %d, character fold %d), "
@@ -2447,17 +2464,21 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
                 character_fold,
                 did,
                 {
-                    feature: f"{row[feature]:.4f}"
-                    for feature in features
+                    **{
+                        feature: f"{row[feature]:.4f}"
+                        for feature in features
+                    },
+                    "all": f"{row['all']:.4f}",
                 },
             )
 
     # the mean and the standard deviation over all trial and dialect
     # accuracies
     accuracies = pandas.DataFrame(rows)
-    accuracy_summary = accuracies.groupby("trial")[features].mean()
-    accuracy_summary.loc["mean"] = accuracies[features].mean()
-    accuracy_summary.loc["std"] = accuracies[features].std()
+    accuracy_columns = [*features, "all"]
+    accuracy_summary = accuracies.groupby("trial")[accuracy_columns].mean()
+    accuracy_summary.loc["mean"] = accuracies[accuracy_columns].mean()
+    accuracy_summary.loc["std"] = accuracies[accuracy_columns].std()
     accuracy_summary.columns.name = "feature"
     cluster_summary = pandas.DataFrame(cluster_counts).set_index("trial")
     cluster_summary.loc["mean"] = cluster_summary.mean()
