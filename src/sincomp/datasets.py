@@ -28,22 +28,17 @@ Supported sources
 Usage
 -----
 
-The predefined datasets are exposed as ready-to-use module attributes
-(:data:`beidazihui`, :data:`ccr`, :data:`mcpdict` and
-:data:`zhongguoyuyan`); :func:`get` looks up a predefined dataset by
-name, or loads a custom dataset from a CSV file or a directory of
-per-dialect CSV files, and :func:`predefined` maps every registered
-dataset. :func:`make_dataset` simulates a pronunciation dataset
-instead of loading one: it evolves the initial, medial, nucleus,
-coda and tone features from a common ancestor along a binary
-phylogenetic tree and
-returns the sampled records of the modern dialects, useful for
-testing and benchmarking without real data. The dataset classes are
-not exposed here: the concrete dataset classes remain internal,
-so :func:`get` is the only way to access the standard datasets.
-The cache directory is evaluated from the ``SINCOMP_CACHE``
-environment variable when :func:`get` creates the standard dataset
-singletons on its first call.
+:func:`get` is the standard way to access any datasets. It looks up a
+predefined dataset by name (:func:`predefined` lists the registered
+names), or loads a custom dataset from a CSV file or a directory of
+per-dialect CSV files. :func:`make_dataset` simulates a pronunciation
+dataset instead of loading one: it evolves the initial, medial,
+nucleus, coda and tone features from a common ancestor along a binary
+phylogenetic tree and returns the sampled records of the modern
+dialects, useful for testing and benchmarking without real data. The
+standard dataset singletons are created on the first call of
+:func:`get`, when the cache directory is evaluated from the
+``SINCOMP_CACHE`` environment variable.
 
 Examples
 --------
