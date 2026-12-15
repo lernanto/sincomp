@@ -623,20 +623,15 @@ class TestDataset(PatchedTestCase):
 
     def test_data_keeps_recorded_final(self):
         # a table holding a final column besides the segment columns
-        # keeps its own final column as is, with a warning about the
-        # possible conflict with the segments
+        # keeps its own final column as is, and the pronunciation
+        # column joins the recorded final column rather than the
+        # segments split from it
         table = make_long().drop(columns=["pronunciation"])
-        with self.assertLogs(
-            "sincomp._internal.dataset", level="WARNING"
-        ) as logs:
-            data = dataset.Dataset(table)
+        data = dataset.Dataset(table)
 
-        self.assertTrue(any("final" in message for message in logs.output))
         output = data.data
         row = output[output["cid"] == "0517"].index[0]
         self.assertEqual(output.loc[row, "final"], "iɛʔ")
-        # the pronunciation column joins the segment columns rather than
-        # restoring the recorded final values
         self.assertEqual(output.loc[row, "pronunciation"], "tɕhiɛʔ5")
 
     def test_getitem_list(self):
@@ -730,9 +725,9 @@ class TestDataset(PatchedTestCase):
 
     def test_pronunciation_column(self):
         # data tables may provide whole syllables in a pronunciation
-        # column; they are parsed into the initial, segments and tone
-        # columns, and the view final and pronunciation columns restore
-        # the original values
+        # column; they are derived into the initial, segments and tone
+        # columns on the first access, and the view final and
+        # pronunciation columns restore the original values
         data = dataset.Dataset(
             make_long()[["did", "cid", "pronunciation"]]
         )
@@ -765,21 +760,21 @@ class TestDataset(PatchedTestCase):
         )
 
         # the tone may be annotated with tone value characters
-        with self.assertLogs("sincomp._internal.dataset", level="WARNING"):
-            special = dataset.Dataset(pandas.DataFrame([
-                ("d", "1", "xu⁵⁵"),
-                ("d", "2", "ʰ533"),
-                ("d", "3", None),
-            ], columns=["did", "cid", "pronunciation"]))
+        special = dataset.Dataset(pandas.DataFrame([
+            ("d", "1", "xu⁵⁵"),
+            ("d", "2", "ʰ533"),
+            ("d", "3", None),
+        ], columns=["did", "cid", "pronunciation"]))
 
         output = special.data
+
         self.assertListEqual(
             output.loc[0, ["initial", "nucleus", "tone"]].tolist(),
             ["x", "u", "⁵⁵"]
         )
         # syllables that cannot be parsed into any valid feature value,
-        # including missing syllables, are dropped with a warning
-        self.assertListEqual(output["cid"].tolist(), ["1"])
+        # including missing syllables, contribute missing values
+        self.assertListEqual(output["cid"].tolist(), ["1", "2", "3"])
 
     def test_add(self):
         other = dataset.Dataset(list(gen_long())[1])
@@ -1217,10 +1212,10 @@ class TestBeidazihuiDataset(PatchedTestCase):
             ]
         )
         # check initial/final/tone parsing, the final split into its
-        # segments with zero segments as the placeholder
+        # segments on demand
         row = data[data["character"] == "丁"].iloc[0]
         self.assertEqual(row["initial"], "t")
-        self.assertEqual(row["medial"], "∅")
+        self.assertEqual(row["medial"], "")
         self.assertEqual(row["nucleus"], "i")
         self.assertEqual(row["coda"], "ŋ")
         self.assertEqual(row["tone"], "⁵⁵")
