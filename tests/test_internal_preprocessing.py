@@ -108,6 +108,24 @@ class TestPreprocessing(unittest.TestCase):
         segments = preprocessing.parse_syllable("xu533tʂɤ51")
         self.assertListEqual(segments, ["x", "", "u", "", "533"])
 
+        # the remainder of an adjacent syllable merged into the same
+        # string is skipped after a consonantal coda, so that the tone
+        # value trailing the merged content is still recognized; the
+        # remainder must be shaped like a final, so a wrong
+        # segmentation leaving unsegmentable phones behind does not win
+        segments = preprocessing.parse_syllable("putyt12")
+        self.assertListEqual(segments, ["p", "", "u", "t", "12"])
+
+        segments = preprocessing.parse_syllable("pɔkki12")
+        self.assertListEqual(segments, ["p", "", "ɔ", "kk", "12"])
+
+        # the merged remainder may also be toneless
+        segments = preprocessing.parse_syllable("putyt")
+        self.assertListEqual(segments, ["p", "", "u", "t", ""])
+
+        segments = preprocessing.parse_syllable("pɔk5ki")
+        self.assertListEqual(segments, ["p", "", "ɔ", "k", "5"])
+
     def test_parse_syllable_array(self):
         segments = preprocessing.parse_syllable(["xu533", "xuan53"])
         self.assertIsInstance(segments, numpy.ndarray)
@@ -133,51 +151,6 @@ class TestPreprocessing(unittest.TestCase):
             [
                 ["x", "", "u", "", "533"],
                 ["x", "u", "a", "n", "53"]
-            ]
-        )
-
-    def test_parse_syllable_without_tone_str(self):
-        # parsing a toneless syllable splits it into initial, medial,
-        # nucleus and coda segments
-        segments = preprocessing.parse_syllable_without_tone("pɔk")
-        self.assertListEqual(segments, ["p", "", "ɔ", "k"])
-
-        segments = preprocessing.parse_syllable_without_tone("xuan")
-        self.assertListEqual(segments, ["x", "u", "a", "n"])
-
-        segments = preprocessing.parse_syllable_without_tone("piu")
-        self.assertListEqual(segments, ["p", "", "i", "u"])
-
-        segments = preprocessing.parse_syllable_without_tone("x!u")
-        self.assertListEqual(segments, ["x", "", "u", ""])
-
-        # two merged finals are split as much as possible
-        segments = preprocessing.parse_syllable_without_tone("utyt")
-        self.assertListEqual(segments, ["", "", "u", "t"])
-
-        # a string of tone value digits only is not a toneless syllable
-        segments = preprocessing.parse_syllable_without_tone("53")
-        self.assertListEqual(segments, [None] * 4)
-
-    def test_parse_syllable_without_tone_series(self):
-        # readings of the MCPDict dataset end with tone category digits
-        # instead of tone values; the string before the tone category
-        # should be extracted before parsing
-        originals = pandas.Series(["pɔk8", "kʰip7", "ɡəʔ8"]).str.extract(
-            r"([^0-9]*)"
-        ).iloc[:, 0]
-        segments = preprocessing.parse_syllable_without_tone(originals)
-        self.assertIsInstance(segments, pandas.DataFrame)
-        self.assertListEqual(
-            segments.columns.tolist(),
-            ["initial", "medial", "nucleus", "coda"]
-        )
-        self.assertListEqual(
-            segments.to_numpy().tolist(),
-            [
-                ["p", "", "ɔ", "k"],
-                ["kʰ", "", "i", "p"],
-                ["ɡ", "", "ə", "ʔ"]
             ]
         )
 
