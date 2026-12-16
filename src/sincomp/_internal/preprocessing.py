@@ -1027,22 +1027,40 @@ _consonant_segment = \
     f"[{''.join(_CONSONANTS)}][{_diacritics}{_suprasegmentals}]*"
 
 # Medial, nucleus and coda patterns of the final, shared by `parse_final`
-# and `parse_syllable`
-_medial_group = (
-    f"(?P<medial>(?:j[{_diacritics}]*[yi]|i[{_diacritics}]*u)"
+# and `parse_syllable`; the unnamed patterns are also reused by
+# `_merged_junk` to check the shape of the merged syllable remainder
+_medial = (
+    f"(?:j[{_diacritics}]*[yi]|i[{_diacritics}]*u)"
     f"[{_diacritics}]*(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])"
     f"|i[{_diacritics}]*(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])"
     f"(?![^{''.join(_IPA)}]*u[^{_phones}]*\\Z)"
     f"|u[{_diacritics}]*(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])"
     f"(?![^{''.join(_IPA)}]*i[^{_phones}]*\\Z)"
     f"|[{_REST_MEDIAL_PHONES}][{_diacritics}]*"
-    f"(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])|)"
+    f"(?=[^{''.join(_IPA)}]*[{''.join(_VOWELS)}])|"
 )
-_nucleus_group = \
-    f"(?P<nucleus>{_vowel_segment}(?:{_vowel_segment})??|{_consonant_segment}|)"
-_coda_group = (
-    f"(?P<coda>[{_CONSONANT_CODA_PHONES}][{_diacritics}]*[ʔptk]"
-    f"[{_diacritics}]*|[{_CODA_PHONES}][{_diacritics}]*|)"
+_medial_group = f"(?P<medial>{_medial})"
+_nucleus = f"{_vowel_segment}(?:{_vowel_segment})??|{_consonant_segment}|"
+_nucleus_group = f"(?P<nucleus>{_nucleus})"
+_coda = (
+    f"[{_CONSONANT_CODA_PHONES}][{_diacritics}]*[ʔptk]"
+    f"[{_diacritics}]*|[{_CODA_PHONES}][{_diacritics}]*|"
+)
+_coda_group = f"(?P<coda>{_coda})"
+
+# The remainder of an adjacent syllable merged into the same string
+# between the coda and the tone, e.g. the "yt" of "putyt12", skipped
+# after a consonantal coda so that the tone value trailing the merged
+# content is still recognized. Only a remainder that is itself shaped
+# like a final, i.e. a nucleus followed by an optional coda, is
+# skipped, so that a wrong segmentation leaving unsegmentable phones
+# behind, e.g. the "q" of "teq54", does not win; tone characters are
+# never skipped, for they start the tone of the syllable itself
+_merged_junk = (
+    f"(?:(?<=[{''.join(_CONSONANTS)}])"
+    f"(?=(?:{_medial})(?:{_nucleus})(?:{_coda})"
+    f"(?=[{''.join(_TONES)}]|\\Z))"
+    f"(?:(?![{''.join(_TONES)}]).)*)?"
 )
 
 _tone_group = f"(?P<tone>[{''.join(_TONES)}]*)"
@@ -1078,24 +1096,12 @@ parse_final = RegexParser(
 # pattern itself
 parse_syllable = RegexParser(
     f"\\A{_leading_junk}{_initial_group}{_junk}{_medial_group}{_junk}"
-    f"{_nucleus_group}{_junk}{_coda_group}{_junk}"
+    f"{_nucleus_group}{_junk}{_coda_group}{_merged_junk}{_junk}"
     f"{_tone_group}{_syllable_tail}\\Z"
 )
 
 # Alias of `parse_syllable`
 parse = parse_syllable
-
-# Parser splitting a toneless syllable into an initial, a medial, a
-# nucleus and a coda, e.g. a reading string whose trailing digits mark
-# tone categories rather than tone values, e.g. the readings of the
-# MCPDict dataset; the string before the tone category digits should be
-# extracted before parsing. The trailing content is handled like that of
-# `parse_final`: when the coda is consonantal, the rest of the string,
-# e.g. an adjacent syllable merged into the same string, is ignored
-parse_syllable_without_tone = RegexParser(
-    f"\\A{_leading_junk}{_initial_group}{_junk}{_medial_group}{_junk}"
-    f"{_nucleus_group}{_junk}{_coda_group}{_final_tail}\\Z"
-)
 
 
 def features_to_vectors(features, dtype=numpy.int32):
