@@ -53,10 +53,12 @@ Decomposition
     recover the areal structure behind the reading correspondences.
 
 Metrics
-    :func:`~sincomp.metrics.dialect_similarities` computes the pairwise
-    similarities between the dialects of a feature table, either by the
-    normalized chi-square statistic or by the conditional entropy of
-    their phone co-occurrences.
+    :func:`~sincomp.metrics.dialect_chi2_similarity` scores the pairwise
+    similarities between the dialects of a feature table by the
+    normalized chi-square statistic of their feature co-occurrences, and
+    :func:`~sincomp.metrics.dialect_distances` expresses the same
+    relationship as pairwise distances averaged from the two directions
+    of the conditional entropy of the feature co-occurrences.
 
 Neural models
     :mod:`sincomp.nn` exposes scikit-learn compatible neural

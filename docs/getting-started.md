@@ -32,11 +32,11 @@ wide = sincomp.preprocessing.long_to_wide(
     fill_value="",
 )
 
-similarities = sincomp.metrics.dialect_similarities(
+distances = sincomp.metrics.dialect_distances(
     wide.to_numpy(dtype=object),
-    feature_num=5,
+    n_features=5,
 )
-print(similarities.shape)
+print(distances.shape)
 ```
 
 The resulting matrix has one row and column per dialect, so its shape is

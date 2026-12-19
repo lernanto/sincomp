@@ -54,11 +54,11 @@ wide = sincomp.preprocessing.long_to_wide(
     fill_value="",
 )
 
-similarities = sincomp.metrics.dialect_similarities(
+distances = sincomp.metrics.dialect_distances(
     wide.to_numpy(dtype=object),
-    feature_num=3,
+    n_features=3,
 )
-print(similarities.shape)  # (5, 5)
+print(distances.shape)  # (5, 5)
 ```
 
 For a real corpus, use `sincomp.datasets.get("MCPDict")`; accessing the
