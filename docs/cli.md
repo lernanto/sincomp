@@ -17,7 +17,7 @@ commands are dispatched to the corresponding `sincomp.cli.*` module:
 | Human-friendly command | Agent-oriented module | Purpose |
 | --- | --- |
 | `sincomp dataset` | `sincomp.cli.dataset` | List built-in datasets, inspect their dialects, or query pronunciation records. |
-| `sincomp similarity` | `sincomp.cli.similarity` | Calculate pairwise dialect similarities. |
+| `sincomp similarity` | `sincomp.cli.dialect_distances` | Calculate pairwise dialect distances. |
 | `sincomp compare` | `sincomp.cli.compare` | Calculate how well dialect data comply with pronunciation rules. |
 | `sincomp align` | `sincomp.cli.align` | Align character IDs across datasets, or evaluate alignment accuracy. |
 | `sincomp classifier` | `sincomp.cli.classifier` | Train, evaluate, or use a dialect classifier. |
@@ -45,7 +45,7 @@ For example, list datasets or compute one similarity measure:
 
 ```shell
 sincomp dataset list
-sincomp similarity --method chi2 MCPDict
+sincomp similarity MCPDict
 ```
 
 Each command provides its own help. Use `--help` to see available

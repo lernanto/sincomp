@@ -53,9 +53,9 @@ class TestCliMain(unittest.TestCase):
         )
         main.assert_called_once_with(["evaluate", "--dialects", "a"])
 
-    @mock.patch("sincomp.cli.similarity.main", return_value=0)
-    def test_similarity_is_forwarded_without_subcommand(self, main):
-        self.assertEqual(cli.main(["similarity", "ccr"]), 0)
+    @mock.patch("sincomp.cli.dialect_distances.main", return_value=0)
+    def test_dialect_distances_is_forwarded_without_subcommand(self, main):
+        self.assertEqual(cli.main(["dialect-distances", "ccr"]), 0)
         main.assert_called_once_with(["ccr"])
 
 

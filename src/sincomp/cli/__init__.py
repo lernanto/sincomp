@@ -22,7 +22,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("compare", help="计算语音规则符合度")
     commands.add_parser("classifier", help="训练方言分类模型")
     commands.add_parser("reconstruct", help="重建原始方言音类")
-    commands.add_parser("similarity", help="计算方言相似度")
+    commands.add_parser(
+        "dialect-distances",
+        help="Compute the distances between dialects."
+    )
     commands.add_parser("dataset", help="查看方言数据集")
     return parser
 
@@ -74,10 +77,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from . import reconstruct
 
         return reconstruct.main(arguments)
-    if command == "similarity":
-        from . import similarity
+    if command == "dialect-distances":
+        from . import dialect_distances
 
-        return similarity.main(arguments)
+        return dialect_distances.main(arguments)
     if command == "dataset":
         from . import dataset
 
