@@ -523,7 +523,14 @@ def entropy(
         f'block size = {blocksize} ...'
     )
 
-    # 分块并行计算联合熵
+    # compute the joint entropy block by block, optionally in
+    # parallel; the block indices run over the boundaries of the
+    # encoded features, so the loop bounds are the numbers of the
+    # encoded feature columns, not the columns of the raw string
+    # table: the source features are crossed into feature_column
+    # combinations per dialect before encoding, giving
+    # src_num * feature_column of them, while src.shape[1] only
+    # counts src_num * feature_num
     feature_block = blocksize[0] * feature_column
     target_block = blocksize[1] * feature_num
     gen = joblib.Parallel(n_jobs=parallel)(
@@ -538,11 +545,13 @@ def entropy(
                 target_limits.shape[0] - 1
             )]],
             target_limits[j:j + target_block + 1] - target_limits[j]
-        ) for i in range(0, src.shape[1], feature_block) \
-            for j in range(0, dest.shape[1], target_block)
+        ) for i in range(0, feature_limits.shape[0] - 1, feature_block) \
+            for j in range(0, target_limits.shape[0] - 1, target_block)
     )
 
-    ent = numpy.empty((src_num, dest_num), dtype=numpy.float32)
+    # start from zeros so that a block missed by the loop above shows
+    # up as an exact zero instead of uninitialized memory
+    ent = numpy.zeros((src_num, dest_num), dtype=numpy.float32)
     for i, e in enumerate(gen):
         row = i // col_block * blocksize[0]
         col = i % col_block * blocksize[1]
