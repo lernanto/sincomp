@@ -21,7 +21,8 @@ import urllib
 from sincomp._internal import dataset
 
 from common import (
-    gen_long, make_long, mock_cache_dir, mock_dataset_dir, patch, unpatch
+    gen_long, make_long, make_long_with_characters, mock_cache_dir,
+    mock_dataset_dir, patch, unpatch
 )
 
 
@@ -397,8 +398,8 @@ class TestDataset(PatchedTestCase):
         self.dataset = dataset.Dataset(make_long())
 
     def test_get_data(self):
-        # the data of a dialect holds the real feature value columns
-        # followed by the view final and pronunciation columns
+        # basic fields are in canonical order before dataset-specific
+        # columns
         data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
@@ -407,6 +408,7 @@ class TestDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -430,18 +432,20 @@ class TestDataset(PatchedTestCase):
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
         self.assertIn("character", chars.columns)
+        self.assertEqual(chars.index.name, "cid")
 
     def test_data(self):
         data = self.dataset.data
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 47)
-        # the data table contains the real feature value columns followed
-        # by the view final and pronunciation columns
+        # basic fields are in canonical order before dataset-specific
+        # columns
         self.assertListEqual(
             data.columns.tolist(),
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -461,6 +465,7 @@ class TestDataset(PatchedTestCase):
                 [
                     "did",
                     "cid",
+                    "character",
                     "initial",
                     "medial",
                     "nucleus",
@@ -485,6 +490,7 @@ class TestDataset(PatchedTestCase):
                 [
                     "did",
                     "cid",
+                    "character",
                     "initial",
                     "medial",
                     "nucleus",
@@ -512,6 +518,7 @@ class TestDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -535,6 +542,7 @@ class TestDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -568,6 +576,7 @@ class TestDataset(PatchedTestCase):
                 [
                     "did",
                     "cid",
+                    "character",
                     "initial",
                     "medial",
                     "nucleus",
@@ -666,8 +675,112 @@ class TestDataset(PatchedTestCase):
         )
 
         partial = dataset.Dataset(make_long()[["did", "cid"]])
-        with self.assertRaises(KeyError):
-            partial["final"]
+        self.assertTrue(partial["final"].isna().all())
+
+    def test_identity_views(self):
+        source = make_long_with_characters()
+        dids = source["did"].drop_duplicates().tolist()
+        known = source[source["did"] == dids[0]].iloc[[0]]
+        matching = source[
+            (source["did"] == dids[1])
+            & (source["cid"] == known.iloc[0]["cid"])
+        ].iloc[[0]]
+        unmapped = source[
+            (source["did"] == dids[1])
+            & (source["cid"] != known.iloc[0]["cid"])
+        ].iloc[[0]]
+        table = pandas.concat([known, matching, unmapped], ignore_index=True)
+        table.loc[[1, 2], "character"] = pandas.NA
+        data = dataset.Dataset(table)
+
+        dialect_data = data.get_data(dids[1])
+        self.assertTrue(pandas.isna(dialect_data.iloc[0]["character"]))
+        self.assertTrue(pandas.isna(dialect_data.iloc[1]["character"]))
+
+        class DatasetWithMissingCharacterColumn(dataset.Dataset):
+            @property
+            def dialect_ids(self):
+                return dids
+
+            def _get_raw_data(self, did):
+                rows = table[table["did"] == did].drop(columns="did")
+                if did == dids[1]:
+                    rows = rows.drop(columns="character")
+                return rows
+
+        missing_character_column = DatasetWithMissingCharacterColumn()
+        dialect_data = missing_character_column.get_data(dids[1])
+        self.assertEqual(
+            dialect_data.iloc[0]["character"], known.iloc[0]["character"]
+        )
+        self.assertTrue(pandas.isna(dialect_data.iloc[1]["character"]))
+
+        class DatasetWithMixedIdentityColumns(dataset.Dataset):
+            @property
+            def dialect_ids(self):
+                return dids
+
+            def _get_raw_data(self, did):
+                rows = source[source["did"] == did].iloc[[0]]
+                if did == dids[0]:
+                    return rows[["cid", "character"]]
+                return rows[["character"]]
+
+        mixed = DatasetWithMixedIdentityColumns()
+        character_id = source[source["did"] == dids[0]].iloc[0]["cid"]
+        character = source[source["did"] == dids[1]].iloc[0]["character"]
+        self.assertIn(character_id, mixed.characters.index)
+        self.assertIn(character, mixed.characters.index)
+        self.assertEqual(mixed.get_data(dids[1])["cid"].iloc[0], character)
+
+        character_only_data = source.iloc[[0]][["did", "character"]]
+        character_only = dataset.Dataset(character_only_data)
+        self.assertEqual(
+            character_only["cid"].tolist(),
+            character_only_data["character"].tolist(),
+        )
+
+    def test_missing_identity_is_rejected_without_rewriting_raw_data(self):
+        source = make_long()
+        missing_fields = dataset.Dataset(source.iloc[[0]][["did", "initial"]])
+        with self.assertRaisesRegex(KeyError, "cid"):
+            missing_fields.get_data(source.iloc[0]["did"])
+
+        source_with_characters = make_long_with_characters()
+        missing_values_data = source_with_characters.iloc[[0]][
+            ["did", "cid", "character"]
+        ].copy()
+        missing_values_data["cid"] = pandas.NA
+        missing_values = dataset.Dataset(missing_values_data)
+        self.assertTrue(missing_values["cid"].isna().all())
+        self.assertEqual(
+            missing_values["character"].iloc[0],
+            source_with_characters.iloc[0]["character"],
+        )
+
+        character_only_data = source_with_characters.iloc[[0]][
+            ["did", "character"]
+        ]
+        character_only = dataset.Dataset(character_only_data)
+        self.assertNotIn("cid", character_only._data.columns)
+        character = character_only_data.iloc[0]["character"]
+        self.assertEqual(character_only["cid"].tolist(), [character])
+        self.assertListEqual(
+            character_only.characters.index.tolist(), [character]
+        )
+        self.assertEqual(character_only.characters.index.name, "cid")
+
+    def test_raw_data_fills_missing_dialect_id_in_view(self):
+        class DatasetWithoutDid(dataset.Dataset):
+            @property
+            def dialect_ids(self):
+                return [make_long().iloc[0]["did"]]
+
+            def _get_raw_data(self, did):
+                return make_long().iloc[[0]].drop(columns="did")
+
+        data = DatasetWithoutDid().data
+        self.assertEqual(data["did"].tolist(), [make_long().iloc[0]["did"]])
 
     def test_view_columns(self):
         # the view final column joins the medial, nucleus and coda
@@ -709,6 +822,7 @@ class TestDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -718,8 +832,9 @@ class TestDataset(PatchedTestCase):
                 "pronunciation"
             ],
         )
+        self.assertTrue(pandas.isna(output.loc[0, "character"]))
         self.assertListEqual(
-            output.iloc[0].tolist(),
+            output.iloc[0, [0, 1, 3, 4, 5, 6, 7, 8, 9]].tolist(),
             ["08533", "0024", "x", "", "u", "", "533", "u", "xu533"],
         )
 
@@ -738,6 +853,7 @@ class TestDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -793,6 +909,7 @@ class TestDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -812,8 +929,8 @@ class TestLinkDataset(PatchedTestCase):
             + dataset.Dataset(list(gen_long())[1])
 
     def test_get_data(self):
-        # the data of a dialect holds the real feature value columns
-        # followed by the view final and pronunciation columns
+        # basic fields are in canonical order before dataset-specific
+        # columns
         data = self.dataset.get_data("08533")
         self.assertIsInstance(data, pandas.DataFrame)
         self.assertEqual(data.shape[0], 20)
@@ -822,6 +939,7 @@ class TestLinkDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -868,6 +986,7 @@ class TestLinkDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -887,6 +1006,7 @@ class TestLinkDataset(PatchedTestCase):
             [
                 "did",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -906,6 +1026,7 @@ class TestLinkDataset(PatchedTestCase):
                 [
                     "did",
                     "cid",
+                    "character",
                     "initial",
                     "medial",
                     "nucleus",
@@ -939,8 +1060,8 @@ class TestFileDataset(PatchedTestCase):
             data.columns.tolist(),
             [
                 "did",
-                "character",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -950,6 +1071,55 @@ class TestFileDataset(PatchedTestCase):
                 "pronunciation"
             ]
         )
+
+    def test_raw_data_drops_records_without_identity_or_features(self):
+        for identity in ("cid", "character"):
+            with self.subTest(identity=identity):
+                did = make_long().iloc[0]["did"]
+                source = dataset.FileDataset(
+                    dialect_ids=[did],
+                    files=[f"{did}.csv"],
+                )
+                raw = make_long_with_characters().iloc[:4][
+                    ["cid", "character", "initial", "final", "tone"]
+                ].copy()
+                if identity == "cid":
+                    raw = raw.drop(columns="character")
+                else:
+                    raw = raw.drop(columns="cid")
+                features = ["initial", "final", "tone"]
+                valid_identity = raw.iloc[0][identity]
+                raw.loc[1, identity] = pandas.NA
+                raw.loc[2, features] = pandas.NA
+                raw.loc[3, identity] = pandas.NA
+                raw.loc[3, features] = pandas.NA
+                with (
+                    unittest.mock.patch.object(
+                        dataset.pandas, "read_csv", return_value=raw
+                    ),
+                    unittest.mock.patch.object(
+                        dataset.logger, "warning"
+                    ) as warning,
+                ):
+                    data = source._get_raw_data(did)
+
+                self.assertEqual(len(data), 1)
+                self.assertEqual(data.iloc[0][identity], valid_identity)
+                warning.assert_called_once()
+                self.assertIn("dropped 3 record(s)", warning.call_args.args[0])
+
+    def test_raw_data_without_feature_columns_raises_value_error(self):
+        did = make_long().iloc[0]["did"]
+        source = dataset.FileDataset(
+            dialect_ids=[did],
+            files=[f"{did}.csv"],
+        )
+        raw = make_long().iloc[[0]][["cid"]]
+        with unittest.mock.patch.object(
+            dataset.pandas, "read_csv", return_value=raw
+        ):
+            with self.assertRaises(ValueError):
+                source._get_raw_data(did)
 
     def test_dialect_ids(self):
         self.assertListEqual(self.dataset.dialect_ids, ["08533", "23C57"])
@@ -964,6 +1134,28 @@ class TestFileDataset(PatchedTestCase):
         self.assertIsInstance(chars, pandas.DataFrame)
         self.assertGreater(chars.shape[0], 0)
         self.assertIn("character", chars.columns)
+        self.assertEqual(chars.index.name, "cid")
+
+    def test_character_file_without_cid_uses_character_as_id(self):
+        source = dataset.FileDataset(
+            dialect_ids=[],
+            files=[],
+            character_file=os.path.join(mock_dataset_dir, "characters.csv"),
+        )
+        with unittest.mock.patch.object(
+            dataset.pandas,
+            "read_csv",
+            return_value=make_long_with_characters().iloc[[0]][
+                ["character"]
+            ],
+        ):
+            characters = source.characters
+
+        self.assertEqual(characters.index.name, "cid")
+        self.assertListEqual(
+            characters.index.tolist(),
+            [make_long_with_characters().iloc[0]["character"]],
+        )
 
     def test_data(self):
         data = self.dataset.data
@@ -973,8 +1165,8 @@ class TestFileDataset(PatchedTestCase):
             data.columns.tolist(),
             [
                 "did",
-                "character",
                 "cid",
+                "character",
                 "initial",
                 "medial",
                 "nucleus",
@@ -1107,6 +1299,7 @@ class TestMCPDictDataset(PatchedTestCase):
             data.columns.tolist(),
             [
                 "did",
+                "cid",
                 "character",
                 "initial",
                 "medial",
@@ -1171,6 +1364,7 @@ class TestMCPDictDataset(PatchedTestCase):
             data.columns.tolist(),
             [
                 "did",
+                "cid",
                 "character",
                 "initial",
                 "medial",
@@ -1201,6 +1395,7 @@ class TestBeidazihuiDataset(PatchedTestCase):
             data.columns.tolist(),
             [
                 "did",
+                "cid",
                 "character",
                 "initial",
                 "medial",
@@ -1301,6 +1496,7 @@ class TestBeidazihuiDataset(PatchedTestCase):
             data.columns.tolist(),
             [
                 "did",
+                "cid",
                 "character",
                 "initial",
                 "medial",
