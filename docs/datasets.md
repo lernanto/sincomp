@@ -66,7 +66,15 @@ multiple samples. Typical columns include:
 | `did` | Dialect identifier |
 | `cid` | Character identifier, when provided by the source |
 | `character` | Written character |
-| `initial`, `medial`, `nucleus`, `coda`, `tone` | Parsed pronunciation features |
+| `initial`, `medial`, `nucleus`, `coda`, `tone`, `final`, `pronunciation` | Pronunciation features |
+
+Dataset outputs place `did`, `cid`, `character`, `initial`, `medial`,
+`nucleus`, `coda`, `tone`, `final`, and `pronunciation` first, in that
+order. Dataset-specific columns follow in their source order. If a
+source has a `character` but no `cid`, the view uses the character as
+its ID. If it has a `cid` but no written character, the view looks up
+the character table and returns a missing value when no mapping exists.
+Records with neither a `cid` nor a `character` are invalid.
 
 Some sources do not provide a shared character ID. Character alignment
 without IDs is described in [Alignment](alignment.md).

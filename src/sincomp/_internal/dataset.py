@@ -141,6 +141,7 @@ _FEATURE_COLUMNS = (
     "initial", "medial", "nucleus", "coda", "tone", "final",
     "pronunciation",
 )
+_BASIC_COLUMNS = ["did", "cid", "character", *_FEATURE_COLUMNS]
 
 
 class Dataset:
@@ -212,36 +213,24 @@ class Dataset:
         -------
         characters : pandas.DataFrame
             Table of the characters, one row per character, indexed by
-            character ID and sorted by it. A dataset without character
-            IDs encodes the characters by their order of appearance
-            instead, and one without written forms holds missing
-            characters.
+            character ID and sorted by it. If the raw data has no
+            character ID column, written characters are used as IDs.
         """
 
-        try:
-            return self[["cid", "character"]] \
-                .groupby("cid", sort=True, dropna=True).first()
-        except KeyError:
-            pass
+        tables = []
+        for did in self.dialect_ids:
+            data = self._get_raw_data(did)
+            if "cid" not in data:
+                data = data.assign(cid=data["character"])
+            if "character" not in data:
+                data = data.assign(character=pandas.NA)
+            tables.append(data[["cid", "character"]])
 
-        try:
-            # no written forms; one row per character ID holds the
-            # missing characters
-            return self[["cid"]].groupby("cid", sort=True, dropna=True) \
-                .first().assign(character=pandas.NA)
-        except KeyError:
-            pass
+        data = pandas.concat(tables, ignore_index=True) \
+            if tables else pandas.DataFrame(columns=["cid", "character"])
 
-        try:
-            # no character IDs, encode the characters by their order
-            # of appearance
-            return self[["character"]].dropna() \
-                .drop_duplicates(ignore_index=True)
-        except KeyError:
-            pass
-
-        # neither character IDs nor written forms are available
-        return pandas.DataFrame({"character": []})
+        return data[["cid", "character"]] \
+            .groupby("cid", sort=True, dropna=True).first()
 
     def _get_raw_data(self, did: str) -> pandas.DataFrame:
         """
@@ -262,14 +251,18 @@ class Dataset:
         if self._data is None:
             raise KeyError(did)
 
-        return self._data[self._data['did'] == did]
+        data = self._data[self._data["did"] == did]
+        if "cid" not in data and "character" not in data:
+            raise KeyError("cid")
+
+        return data
 
     def _get_view(
         self, did: str, col: str | list[str]
     ) -> pandas.Series | pandas.DataFrame:
         """
-        Return columns of a dialect, both the real feature value
-        columns and the view final and pronunciation columns.
+        Return raw columns and the derived character identity and
+        pronunciation columns of a dialect.
 
         The columns of each dialect are held by a per-dialect table in
         ``self._view``, seeded from the raw data of the dialect, which
@@ -277,6 +270,10 @@ class Dataset:
         missing from the table is computed on demand and stored back
         into it, so that later accesses reuse it:
 
+        - a missing ``did`` is copied from the requested dialect ID
+        - a missing ``cid`` is copied from ``character``
+        - a missing ``character`` is looked up by ``cid`` in
+          :attr:`characters`
         - the medial, nucleus and coda columns are split from the
           recorded final column first, and from the pronunciation
           column when the table holds no final column
@@ -307,8 +304,8 @@ class Dataset:
         Raises
         ------
         KeyError
-            If a requested column is neither held by the per-dialect
-            table nor computable from the columns it holds.
+            If the raw data has neither a ``cid`` nor a ``character``
+            column, or if a requested column is unknown.
         """
 
         columns = [col] if isinstance(col, str) else list(col)
@@ -324,7 +321,18 @@ class Dataset:
         selected = {}
         for name in columns:
             if name not in view:
-                if name in ("medial", "nucleus", "coda"):
+                if name == "did":
+                    view[name] = did
+
+                elif name == "cid":
+                    view[name] = view["character"]
+
+                elif name == "character":
+                    view[name] = view["cid"].map(
+                        self.characters["character"]
+                    )
+
+                elif name in ("medial", "nucleus", "coda"):
                     # split from the recorded final column first, and
                     # from the pronunciation column when the table
                     # holds no final column; the other segments split
@@ -399,7 +407,11 @@ class Dataset:
                         view[name] = covered[0].str.cat(covered[1:]) \
                             .rename(name)
 
-                view = self._view[did]
+                if name not in view and name in _FEATURE_COLUMNS:
+                    view[name] = pandas.Series(
+                        pandas.NA, index=view.index, dtype=object
+                    )
+
                 if name not in view:
                     raise KeyError(name) from None
 
@@ -414,9 +426,9 @@ class Dataset:
         """
         Return the pronunciation data of a dialect.
 
-        The view final and pronunciation columns missing from the raw
-        data of the dialect are joined from the feature value columns
-        they cover. The feature value columns are ordered canonically.
+        The basic columns are always returned in canonical order.
+        Missing pronunciation columns are derived from the recorded
+        columns where possible and otherwise filled with missing values.
 
         Parameters
         ----------
@@ -426,33 +438,24 @@ class Dataset:
         Returns
         -------
         data : pandas.DataFrame
-            Table of the dialect pronunciation data, with the real
-            feature value columns followed by the view final and
-            pronunciation columns in the canonical order.
+            Table of the dialect pronunciation data, with the basic
+            columns followed by the dataset-specific columns in their
+            raw-data order.
 
         Raises
         ------
         KeyError
-            If a feature value column is neither held by the raw data
-            of the dialect nor computable from the columns it holds.
+            If the raw data has neither a ``cid`` nor a ``character``
+            column, or if the requested dialect ID is unknown.
         """
 
-        # requesting all the feature value columns computes the view
-        # columns missing from the raw data of the dialect and caches
-        # them in the per-dialect table
-        self._get_view(did, list(_FEATURE_COLUMNS))
+        self._get_view(did, _BASIC_COLUMNS)
         data = self._view[did].copy()
+        extensions = [
+            name for name in data.columns if name not in _BASIC_COLUMNS
+        ]
 
-        # arrange the feature value columns in the canonical order,
-        # placed at the position of the first of them, the other
-        # columns keeping their relative order around the block
-        order = list(data.columns)
-        position = min(order.index(name) for name in _FEATURE_COLUMNS)
-        others = [name for name in order if name not in _FEATURE_COLUMNS]
-        before = [name for name in others if order.index(name) < position]
-        after = [name for name in others if name not in before]
-
-        return data[before + list(_FEATURE_COLUMNS) + after]
+        return data[_BASIC_COLUMNS + extensions]
 
     @property
     def data(self) -> pandas.DataFrame:
@@ -463,8 +466,7 @@ class Dataset:
         -------
         data : pandas.DataFrame
             The long-form table merging the data of all dialects, with
-            the real feature value columns followed by the view final
-            and pronunciation columns.
+            the basic columns followed by dataset-specific columns.
 
         Notes
         -----
@@ -482,9 +484,7 @@ class Dataset:
             )
         except ValueError:
             # no dialect data, return an empty table with all columns
-            return pandas.DataFrame(
-                columns=["did", "cid", *_FEATURE_COLUMNS]
-            )
+            return pandas.DataFrame(columns=_BASIC_COLUMNS)
 
     def items(self):
         """
@@ -575,13 +575,11 @@ class Dataset:
         """
         Access a column or several columns of the pronunciation data.
 
-        Both the real feature value columns and the view ``final`` and
-        ``pronunciation`` columns can be accessed this way, and only
-        the requested columns are accessed. The columns of each dialect
-        are fetched through :meth:`_get_view`, which takes the real
-        columns from the raw data of the dialect and computes the
-        missing ones from them on demand, and the per-dialect columns
-        are concatenated into the result.
+        Raw columns and the view identity and pronunciation columns can
+        be accessed this way. Only requested columns are accessed. The
+        columns of each dialect are fetched through :meth:`_get_view`,
+        which derives missing columns on demand, and the per-dialect
+        columns are concatenated into the result.
 
         Parameters
         ----------
@@ -611,9 +609,7 @@ class Dataset:
         columns = [key] if isinstance(key, str) else list(key)
 
         if not self.dialect_ids:
-            return pandas.DataFrame(
-                columns=["did", "cid", "character", *_FEATURE_COLUMNS]
-            )[key]
+            return pandas.DataFrame(columns=_BASIC_COLUMNS)[key]
 
         tables = [self._get_view(did, columns) for did in self.dialect_ids]
         output = pandas.concat(tables, ignore_index=True)
@@ -835,16 +831,25 @@ class FileDataset(Dataset):
             self._file_map[did], dtype=str, encoding="utf-8"
         )
 
-        # drop records without any valid feature value
+        if "cid" not in data and "character" not in data:
+            raise KeyError("cid")
+
         features = [name for name in _FEATURE_COLUMNS if name in data]
-        if features:
-            no_value = data[features].isna().all(axis=1)
-            if no_value.any():
-                logger.warning(
-                    f"dropped {no_value.sum()} record(s) without any "
-                    f"valid feature value of dialect {did}"
-                )
-                data = data[~no_value]
+        if not features:
+            raise ValueError(
+                f"{did} data must contain any of {', '.join(_FEATURE_COLUMNS)}"
+            )
+
+        # drop records without a character identity or any valid feature
+        identities = [name for name in ("cid", "character") if name in data]
+        no_value = data[identities].isna().all(axis=1) \
+            | data[features].isna().all(axis=1)
+        if no_value.any():
+            logger.warning(
+                f"dropped {no_value.sum()} record(s) without any valid "
+                f"feature value or character identity of dialect {did}"
+            )
+            data = data[~no_value]
 
         return data
 
@@ -876,8 +881,12 @@ class FileDataset(Dataset):
         if self._character_file is None:
             return super().characters
         else:
-            return pandas.read_csv(self._character_file, dtype=str) \
-                .set_index('cid')
+            characters = pandas.read_csv(self._character_file, dtype=str)
+            if "character" not in characters:
+                characters["character"] = pandas.NA
+            if "cid" not in characters:
+                characters["cid"] = characters["character"]
+            return characters.set_index("cid")
 
 
 class BeidazihuiDataset(Dataset):
@@ -1066,9 +1075,7 @@ class BeidazihuiDataset(Dataset):
                 self._empty
             )
 
-        data["did"] = did
         return data[[
-            "did",
             "character",
             "initial",
             "final",
@@ -1097,7 +1104,9 @@ class BeidazihuiDataset(Dataset):
         try:
             path = os.path.join(self._cache_dir, ".characters")
             logger.debug(f"load character information from {path}")
-            return pandas.read_csv(path, dtype=str, encoding="utf-8")
+            return pandas.read_csv(
+                path, index_col="cid", dtype=str, encoding="utf-8",
+            )
 
         except FileNotFoundError:
             logger.info(f"{path} not found, get character information from data.")
@@ -1106,7 +1115,6 @@ class BeidazihuiDataset(Dataset):
             logger.debug(f"save character information to {path}")
             characters.to_csv(
                 path,
-                index=False,
                 encoding="utf-8",
                 lineterminator="\n"
             )
@@ -1719,9 +1727,7 @@ class MCPDictDataset(Dataset):
             )
             data = data[~no_value]
 
-        data['did'] = did
         return data[[
-            "did",
             "character",
             "pronunciation",
             "tone",
@@ -1751,8 +1757,9 @@ class MCPDictDataset(Dataset):
             logger.debug(f'load character information from {path}')
             return pandas.read_csv(
                 path,
+                index_col="cid",
                 dtype=str,
-                encoding='utf-8'
+                encoding="utf-8",
             )
 
         except FileNotFoundError:
@@ -1764,9 +1771,8 @@ class MCPDictDataset(Dataset):
             logger.debug(f'save dialect information to {path}')
             characters.to_csv(
                 path,
-                index=False,
-                encoding='utf-8',
-                lineterminator='\n'
+                encoding="utf-8",
+                lineterminator="\n"
             )
 
             return characters
