@@ -167,14 +167,13 @@ def align_cmd(args: argparse.Namespace) -> None:
             f"{names}"
         )
 
-    withcid = [
-        data for name in args.datasets
-        if (data := datasets.get(name)) is not None
-    ]
-    nocid = [
-        data for name in args.datasets_without_cid
-        if (data := datasets.get(name)) is not None
-    ]
+    try:
+        withcid = [datasets.get(name) for name in args.datasets]
+        nocid = [
+            datasets.get(name) for name in args.datasets_without_cid
+        ]
+    except KeyError as exc:
+        raise SystemExit(f"unknown dataset: {exc.args[0]}") from None
     names = [d.name for d in withcid + nocid]
     dialects = [d.dialects for d in withcid + nocid]
     logger.info(
@@ -383,8 +382,10 @@ def evaluate_cmd(args: argparse.Namespace) -> dict[str, float] | None:
         dataset cannot be loaded.
     """
 
-    if (dataset := datasets.get(args.datasets[0])) is None:
-        return
+    try:
+        dataset = datasets.get(args.datasets[0])
+    except KeyError:
+        raise SystemExit(f"unknown dataset: {args.datasets[0]}")
 
     logger.info(
         f"evaluating alignment accuracy of polyphones for {dataset.name} ..."

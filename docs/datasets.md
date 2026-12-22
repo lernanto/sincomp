@@ -28,7 +28,7 @@ data = dataset.data
 
 `get()` checks registered names before treating the argument as a path.
 It also accepts a CSV file or a directory containing per-dialect CSV
-files. It returns `None` when the name is not registered and the path
+files. It raises `KeyError` when the name is not registered and the path
 does not exist. Dataset objects provide `data`, `dialects`, and
 `characters` properties, as well as `get_data(did)` for selecting one
 dialect.
@@ -118,8 +118,8 @@ cache directory:
 | Dataset | Source resource | Cache path |
 | --- | --- | --- |
 | beidazihui | `raw/characters.tsv` | `datasets/beidazihui/characters.tsv` |
-| CCR | one archive per dialect group | `datasets/ccr/*.xlsx` |
-| MCPDict | `tools/tables/output/*.tsv` | `datasets/mcpdict/*.tsv` |
+| CCR | one archive per dialect group | `datasets/CCR/*.xlsx` |
+| MCPDict | `tools/tables/output/*.tsv` | `datasets/MCPDict/*.tsv` |
 | zhongguoyuyan | one backend resource per dialect | `datasets/zhongguoyuyan/*.json` |
 
 The *China Language Resources Protection Project* source uses browser-based

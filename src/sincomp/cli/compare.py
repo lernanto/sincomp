@@ -34,8 +34,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logger.setLevel(getattr(logging, args.log_level.upper()))
 
-    dataset = datasets.get(args.dataset)
-    if dataset is None:
+    try:
+        dataset = datasets.get(args.dataset)
+    except KeyError:
         raise SystemExit(f"unknown dataset: {args.dataset}")
 
     output = (

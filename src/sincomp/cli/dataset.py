@@ -55,8 +55,9 @@ def _print_list(output_format: str) -> None:
 def _print_dialects(
     name: str, dialect_filter: str | None, output_format: str
 ) -> int:
-    dataset = dataset_api.get(name)
-    if dataset is None:
+    try:
+        dataset = dataset_api.get(name)
+    except KeyError:
         raise SystemExit(f"unknown dataset: {name}")
 
     dialects = dataset.dialects.copy()
@@ -76,8 +77,9 @@ def _print_query(
     data_filter: str | None,
     output_format: str,
 ) -> int:
-    dataset = dataset_api.get(name)
-    if dataset is None:
+    try:
+        dataset = dataset_api.get(name)
+    except KeyError:
         raise SystemExit(f"unknown dataset: {name}")
 
     dialects = dataset.dialects.reset_index(names="did")
