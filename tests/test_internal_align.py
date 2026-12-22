@@ -18,7 +18,7 @@ import pandas
 
 from sincomp._internal import align
 
-from common import gen_long_with_characters
+from common import gen_long
 
 
 class TestAlign(unittest.TestCase):
@@ -34,7 +34,7 @@ class TestAlign(unittest.TestCase):
                 "did", "cid", "character", "initial", "medial",
                 "nucleus", "coda", "tone",
             ]]
-            for data in gen_long_with_characters()
+            for data in gen_long()
         ]
         self.tables2 = [
             data for _, data in self.data2.groupby("did", sort=False)

@@ -21,7 +21,7 @@ import tensorflow as tf
 
 from sincomp import nn
 
-from common import make_long_with_characters
+from common import make_long
 
 
 tmp_dir = tempfile.TemporaryDirectory().name
@@ -36,7 +36,7 @@ class TestProcessor(unittest.TestCase):
 
         # the network trains on characters, so the char part of the
         # samples holds the written character of each record
-        cls.data = make_long_with_characters()
+        cls.data = make_long()
 
     def setUp(self):
         super().setUp()
@@ -95,7 +95,7 @@ class TestBilinearEncoder(unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
 
-        data = make_long_with_characters()
+        data = make_long()
         cls.processor = nn.Processor(
             [data["did"].drop_duplicates()],
             [data["character"].drop_duplicates()],
