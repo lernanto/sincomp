@@ -45,10 +45,9 @@ class TestPredefined(unittest.TestCase):
             sincomp.datasets.get("MCPDict"), sincomp.datasets.get("mcpdict")
         )
 
-    def test_get_unknown_name_returns_none(self):
-        # a name that is neither registered nor an existing path warns
-        # and returns None
-        self.assertIsNone(sincomp.datasets.get("no_such_dataset"))
+    def test_get_unknown_name_raises_key_error(self):
+        with self.assertRaises(KeyError):
+            sincomp.datasets.get("no_such_dataset")
 
 
 class TestGetCustom(unittest.TestCase):
@@ -94,11 +93,10 @@ class TestGetCustom(unittest.TestCase):
         self.assertEqual(dataset.name, "08533")
         self.assertEqual(len(dataset.data), 20)
 
-    def test_get_missing_path_returns_none(self):
+    def test_get_missing_path_raises_key_error(self):
         # the missing path is checked inside the virtual file system
-        self.assertIsNone(
+        with self.assertRaises(KeyError):
             sincomp.datasets.get(os.path.join(mock_dataset_dir, "no_such_dir"))
-        )
 
 
 class TestMakeDataset(unittest.TestCase):
@@ -157,8 +155,8 @@ class TestCacheDirectories(unittest.TestCase):
         cache = os.environ["SINCOMP_CACHE"]
         for name, subdir in (
             ("beidazihui", "beidazihui"),
-            ("CCR", "ccr"),
-            ("MCPDict", "mcpdict"),
+            ("CCR", "CCR"),
+            ("MCPDict", "MCPDict"),
             ("zhongguoyuyan", "zhongguoyuyan"),
         ):
             dataset = sincomp.datasets.get(name)

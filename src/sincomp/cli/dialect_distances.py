@@ -49,8 +49,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     for value in args.dataset:
-        data = datasets.get(value)
-        if data is None:
+        try:
+            data = datasets.get(value)
+        except KeyError:
             raise SystemExit(f"unknown dataset: {value}")
 
         name = data.name

@@ -260,7 +260,7 @@ def make_dataset(
     )[0]
 
 
-def get(name: str) -> dataset.Dataset | None:
+def get(name: str) -> dataset.Dataset:
     """Get a predefined dataset or load one from a local path.
 
     Parameters
@@ -271,10 +271,15 @@ def get(name: str) -> dataset.Dataset | None:
 
     Returns
     -------
-    dataset.Dataset or None
+    dataset.Dataset
         The matching predefined dataset or a dataset loaded from the
-        local path. Returns ``None`` if ``name`` is neither a
-        predefined dataset name nor an existing file or directory.
+        local path.
+
+    Raises
+    ------
+    KeyError
+        If ``name`` is neither a predefined dataset name nor an existing
+        file or directory.
 
     Notes
     -----
@@ -311,8 +316,8 @@ def get(name: str) -> dataset.Dataset | None:
         )
         dataset_dir = os.path.join(cache_dir, 'datasets')
 
-        ccr = dataset.CCRDataset(os.path.join(dataset_dir, 'ccr'))
-        mcpdict = dataset.MCPDictDataset(os.path.join(dataset_dir, 'mcpdict'))
+        ccr = dataset.CCRDataset(os.path.join(dataset_dir, 'CCR'))
+        mcpdict = dataset.MCPDictDataset(os.path.join(dataset_dir, 'MCPDict'))
         beidazihui = dataset.BeidazihuiDataset(
             os.path.join(dataset_dir, 'beidazihui')
         )
@@ -349,4 +354,4 @@ def get(name: str) -> dataset.Dataset | None:
             )
 
         else:
-            logger.warning(f'{name} not found!')
+            raise KeyError(name)

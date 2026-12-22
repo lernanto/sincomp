@@ -32,6 +32,19 @@ class TestAlignCli(unittest.TestCase):
         self.assertListEqual(args.datasets_without_cid, ["MCPDict"])
 
     @mock.patch(
+        "sincomp.cli.align.datasets.get",
+        side_effect=KeyError("no_such_dataset"),
+    )
+    def test_align_unknown_dataset_exits(self, get_dataset):
+        with self.assertRaisesRegex(SystemExit, "unknown dataset"):
+            align_cli.align_cmd(
+                align_cli.build_parser().parse_args([
+                    "align",
+                    "no_such_dataset",
+                ])
+            )
+
+    @mock.patch(
         "sincomp.cli.align.evaluate_cmd",
         return_value={
             "cid_accuracy": 0.9,
