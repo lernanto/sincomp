@@ -1494,18 +1494,7 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
     # joined for them alone; the written-form character column joins
     # them when the dataset provides both it and the character IDs
     selected = dataset.select(dialect_ids)
-    has_character_ids = True
-    try:
-        data = selected[["did", "cid", "character", *features]]
-    except KeyError:
-        try:
-            data = selected[["did", "cid", *features]]
-        except KeyError:
-            has_character_ids = False
-            data = selected[["did", "character", *features]]
-    if not has_character_ids:
-        # without character IDs, characters act as their own IDs
-        data = data.assign(cid=data["character"])
+    data = selected[["did", "cid", "character", *features]]
     annotations = load_annotations(args.annotation_file)
     if annotations is not None:
         # the label columns of the selected features are derived from
@@ -1534,14 +1523,11 @@ def reconstruct_cmd(args: argparse.Namespace) -> int:
         tree.to_csv(tree_file, index=False, encoding="utf-8")
         logger.info("wrote %s", tree_file)
 
-    if has_character_ids:
-        characters = (
-            dataset.characters["character"]
-            .reindex(result.index)
-            .to_numpy()
-        )
-    else:
-        characters = result.index.to_numpy()
+    characters = (
+        dataset.characters["character"]
+        .reindex(result.index)
+        .to_numpy()
+    )
     result.insert(0, "character", characters)
 
     if annotations is None:
@@ -2019,14 +2005,7 @@ def inference_cmd(args: argparse.Namespace) -> int:
         # every recorded phone is one row, so a character with
         # several phones contributes one row per phone
         dialect = dataset.select([did])
-        try:
-            samples = dialect[["cid", *features]]
-        except KeyError:
-            # datasets without character IDs use the written form;
-            # unattested written forms (e.g. the placeholder □) have no
-            # character ID and cannot be predicted
-            samples = dialect[["character", *features]] \
-                .rename(columns={"character": "cid"})
+        samples = dialect[["cid", *features]]
         # phones without a character cannot be aligned with the
         # reconstruction and are not predictable
         samples = samples.dropna(subset=["cid"])
@@ -2306,18 +2285,7 @@ def evaluate_cmd(args: argparse.Namespace) -> int:
     # joined for them alone; the written-form character column joins
     # them when the dataset provides both it and the character IDs
     selected = dataset.select(pool)
-    has_character_ids = True
-    try:
-        data = selected[["did", "cid", "character", *features]]
-    except KeyError:
-        try:
-            data = selected[["did", "cid", *features]]
-        except KeyError:
-            has_character_ids = False
-            data = selected[["did", "character", *features]]
-    if not has_character_ids:
-        # without character IDs, characters act as their own IDs
-        data = data.assign(cid=data["character"])
+    data = selected[["did", "cid", "character", *features]]
     data = data.dropna(subset=["cid"])
     character_ids = numpy.array(sorted(data["cid"].unique()))
     # truncate the requested fold counts to the pool sizes instead of
