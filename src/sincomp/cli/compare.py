@@ -50,12 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # only the pivoted columns are accessed, so the raw data of a lazy
     # dataset is loaded and its view columns joined for them alone
     features = encoder.classes_.tolist()
-    try:
-        data = dataset[["did", "cid", *features]]
-    except KeyError:
-        data = dataset[["did", "character", *features]] \
-            .rename(columns={"character": "cid"}) \
-            .dropna(subset="cid")
+    data = dataset[["did", "cid", *features]]
     data = long_to_wide(
         data,
         index="cid",

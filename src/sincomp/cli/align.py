@@ -103,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.path.join("aligned", ".dialects"),
         help="output file of the merged dialect information",
     )
+    align_parser.add_argument(
+        "--datasets-without-cid",
+        nargs="+",
+        default=[],
+        help="datasets without real character ID (use glyphs as dummy IDs)",
+    )
     align_parser.add_argument("datasets", nargs="+", help="datasets to align")
 
     evaluate_parser = commands.add_parser(
@@ -153,27 +159,24 @@ def align_cmd(args: argparse.Namespace) -> None:
         Results are written to the files given by ``args``.
     """
 
-    names = []
-    dialects = []
-    withcid = []
-    nocid = []
-    for name in args.datasets:
-        data = datasets.get(name)
-        if data is None:
-            continue
+    overlap = set(args.datasets) & set(args.datasets_without_cid)
+    if overlap:
+        names = ", ".join(sorted(overlap))
+        raise SystemExit(
+            f"datasets cannot be both with and without real character IDs: "
+            f"{names}"
+        )
 
-        names.append(data.name)
-        dialects.append(data.dialects)
-
-        # separate datasets providing character IDs from those without;
-        # only the cid column is accessed, so the raw data of a lazy
-        # dataset is loaded for it alone
-        try:
-            data.select(data.dialect_ids[:1])[["cid"]]
-            withcid.append((data, data.characters["character"]))
-        except KeyError:
-            nocid.append(data)
-
+    withcid = [
+        data for name in args.datasets
+        if (data := datasets.get(name)) is not None
+    ]
+    nocid = [
+        data for name in args.datasets_without_cid
+        if (data := datasets.get(name)) is not None
+    ]
+    names = [d.name for d in withcid + nocid]
+    dialects = [d.dialects for d in withcid + nocid]
     logger.info(
         f"align datasets {', '.join(names)}, "
         f"embedding size = {args.embedding_size}..."

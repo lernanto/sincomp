@@ -23,6 +23,10 @@ commands are dispatched to the corresponding `sincomp.cli.*` module:
 | `sincomp classifier` | `sincomp.cli.classifier` | Train, evaluate, or use a dialect classifier. |
 | `sincomp reconstruct` | `sincomp.cli.reconstruct` | Reconstruct proto-language phonemes, infer descendant pronunciations, or evaluate reconstruction. |
 
+For `sincomp align align`, position arguments list datasets with real
+character IDs. Use `--datasets-without-cid` for datasets whose view
+``cid`` values are glyphs in fact and must be handled by `align_no_cid`.
+
 Agents can import a module and call its `main(argv)` function with the
 arguments as a sequence of strings. For example:
 

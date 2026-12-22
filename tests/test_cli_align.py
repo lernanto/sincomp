@@ -21,6 +21,16 @@ from sincomp.cli import align as align_cli
 class TestAlignCli(unittest.TestCase):
     """Test the output formats of the align evaluation command."""
 
+    def test_align_parser_accepts_datasets_without_cid(self):
+        args = align_cli.build_parser().parse_args([
+            "align",
+            "CCR",
+            "--datasets-without-cid",
+            "MCPDict",
+        ])
+        self.assertListEqual(args.datasets, ["CCR"])
+        self.assertListEqual(args.datasets_without_cid, ["MCPDict"])
+
     @mock.patch(
         "sincomp.cli.align.evaluate_cmd",
         return_value={

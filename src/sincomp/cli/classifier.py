@@ -203,15 +203,8 @@ def resample_data(
     for i in range(resample):
         copies = []
         for did in annotation["did"].drop_duplicates():
-            # a dataset without character IDs has its written form
-            # mapped to cid
             selected = dataset.select([did])
-            try:
-                dialect = selected[["did", "cid", *features]]
-            except KeyError:
-                dialect = selected[["did", "character", *features]] \
-                    .rename(columns={"character": "cid"}) \
-                    .dropna(subset="cid")
+            dialect = selected[["did", "cid", *features]]
             if characters is not None:
                 dialect = dialect[dialect["cid"].isin(characters)]
             n = int(numpy.clip(
@@ -280,15 +273,8 @@ def train_rule(
     indices = []
     for name, annotation in annotations.groupby("dataset", sort=False):
         dataset = datasets.get(name)
-        # a dataset without character IDs has its written form mapped
-        # to cid
         selected = dataset.select(annotation["did"])
-        try:
-            data = selected[["did", "cid", *feature_names]]
-        except KeyError:
-            data = selected[["did", "character", *feature_names]] \
-                .rename(columns={"character": "cid"}) \
-                .dropna(subset="cid")
+        data = selected[["did", "cid", *feature_names]]
 
         transformed = long_to_wide(
             data,
@@ -431,15 +417,8 @@ def train_embedding(
             f"{', '.join(map(str, dataset_names))}"
         )
     dataset = datasets.get(dataset_names[0])
-    # a dataset without character IDs has its written form mapped to
-    # cid
     selected = dataset.select(annotations["did"])
-    try:
-        data = selected[["did", "cid", *FEATURES]]
-    except KeyError:
-        data = selected[["did", "character", *FEATURES]] \
-            .rename(columns={"character": "cid"}) \
-            .dropna(subset="cid")
+    data = selected[["did", "cid", *FEATURES]]
     data = filter_coverage(data, min_coverage)
     wide = build_wide(data)
 
@@ -726,15 +705,8 @@ def predict_rule(
     feature_names = rules["feature"].unique().tolist()
     compliances = []
     for name, items in annotations.groupby("dataset", sort=False):
-        # a dataset without character IDs has its written form mapped
-        # to cid
         selected = datasets.get(name).select(items["did"])
-        try:
-            data = selected[["did", "cid", *feature_names]]
-        except KeyError:
-            data = selected[["did", "character", *feature_names]] \
-                .rename(columns={"character": "cid"}) \
-                .dropna(subset="cid")
+        data = selected[["did", "cid", *feature_names]]
 
         transformed = long_to_wide(
             data,
@@ -788,15 +760,8 @@ def predict_embedding(
             "one dataset, but the samples cover "
             f"{', '.join(map(str, dataset_names))}"
         )
-    # a dataset without character IDs has its written form mapped to
-    # cid
     selected = datasets.get(dataset_names[0]).select(annotations["did"])
-    try:
-        data = selected[["did", "cid", *FEATURES]]
-    except KeyError:
-        data = selected[["did", "character", *FEATURES]] \
-            .rename(columns={"character": "cid"}) \
-            .dropna(subset="cid")
+    data = selected[["did", "cid", *FEATURES]]
     features = build_wide(data).reindex(
         columns=classifier.steps[0][1].feature_names_in_,
         fill_value="",
