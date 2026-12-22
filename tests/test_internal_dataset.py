@@ -21,8 +21,7 @@ import urllib
 from sincomp._internal import dataset
 
 from common import (
-    gen_long, make_long, make_long_with_characters, mock_cache_dir,
-    mock_dataset_dir, patch, unpatch
+    gen_long, make_long, mock_cache_dir, mock_dataset_dir, patch, unpatch
 )
 
 
@@ -678,7 +677,7 @@ class TestDataset(PatchedTestCase):
         self.assertTrue(partial["final"].isna().all())
 
     def test_identity_views(self):
-        source = make_long_with_characters()
+        source = make_long()
         dids = source["did"].drop_duplicates().tolist()
         known = source[source["did"] == dids[0]].iloc[[0]]
         matching = source[
@@ -746,7 +745,7 @@ class TestDataset(PatchedTestCase):
         with self.assertRaisesRegex(KeyError, "cid"):
             missing_fields.get_data(source.iloc[0]["did"])
 
-        source_with_characters = make_long_with_characters()
+        source_with_characters = make_long()
         missing_values_data = source_with_characters.iloc[[0]][
             ["did", "cid", "character"]
         ].copy()
@@ -1080,7 +1079,7 @@ class TestFileDataset(PatchedTestCase):
                     dialect_ids=[did],
                     files=[f"{did}.csv"],
                 )
-                raw = make_long_with_characters().iloc[:4][
+                raw = make_long().iloc[:4][
                     ["cid", "character", "initial", "final", "tone"]
                 ].copy()
                 if identity == "cid":
@@ -1145,7 +1144,7 @@ class TestFileDataset(PatchedTestCase):
         with unittest.mock.patch.object(
             dataset.pandas,
             "read_csv",
-            return_value=make_long_with_characters().iloc[[0]][
+            return_value=make_long().iloc[[0]][
                 ["character"]
             ],
         ):
@@ -1154,7 +1153,7 @@ class TestFileDataset(PatchedTestCase):
         self.assertEqual(characters.index.name, "cid")
         self.assertListEqual(
             characters.index.tolist(),
-            [make_long_with_characters().iloc[0]["character"]],
+            [make_long().iloc[0]["character"]],
         )
 
     def test_data(self):

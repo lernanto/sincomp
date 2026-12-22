@@ -615,8 +615,8 @@ _CCR_072_ROWS = [
 ]
 
 
-def gen_long_with_characters():
-    """Yield the long-form samples of the mock datasets with characters.
+def gen_long():
+    """Yield the long-form samples of the mock datasets.
 
     Each yielded table is a copy, so that mutations by the tested
     code cannot leak into the shared sample data of other tests.
@@ -636,16 +636,6 @@ def gen_long_with_characters():
     yield from (data.copy() for data in _LONG_DATA_FRAMES)
 
 
-def gen_long():
-    """Yield the long-form samples of the mock datasets.
-
-    Like :func:`gen_long_with_characters` without the ``character``
-    column.
-    """
-
-    yield from (data.drop(columns=["character"]) for data in gen_long_with_characters())
-
-
 def make_long():
     """Build the long-form samples of the first mock dataset.
 
@@ -653,26 +643,11 @@ def make_long():
     -------
     pandas.DataFrame
         Long-form table with the columns ``did``, ``cid``,
-        ``initial``, ``medial``, ``nucleus``, ``coda``, ``tone``,
-        ``final`` and ``pronunciation``, one row per sample.
+        ``character``, ``initial``, ``medial``, ``nucleus``, ``coda``,
+        ``tone``, ``final`` and ``pronunciation``, one row per sample.
     """
 
     return next(gen_long())
-
-
-def make_long_with_characters():
-    """Build the long-form samples of the first mock dataset with characters.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Long-form table with the columns ``did``, ``cid``,
-        ``character``, ``initial``, ``medial``, ``nucleus``,
-        ``coda``, ``tone``, ``final`` and ``pronunciation``, one row
-        per sample.
-    """
-
-    return next(gen_long_with_characters())
 
 
 @functools.lru_cache(maxsize=1)
