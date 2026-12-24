@@ -152,14 +152,23 @@ class Dataset:
     def __init__(
         self,
         data: pandas.DataFrame | None = None,
-        name: str = 'unnamed',
-        description: str | None = None
+        name: str = "unnamed",
+        description: str | None = None,
+        empty_value: str | None = "∅",
     ):
-        """
-        Parameters:
-            data: 方言字音数据表
-            name: 数据集名字
-            description: 数据集描述
+        """Initialize a dialect dataset.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame or None, default=None
+            Long-form dialect pronunciation data.
+        name : str, default="unnamed"
+            Dataset name.
+        description : str or None, default=None
+            Dataset description.
+        empty_value : str or None, default="∅"
+            Placeholder for zero segments. Use None or an empty string to
+            leave parsed zero segments unmarked.
         """
 
         if data is not None:
@@ -180,6 +189,7 @@ class Dataset:
 
         self.name = str(name)
         self.description = description
+        self._empty_value = empty_value
 
     @functools.cached_property
     def dialect_ids(self) -> list[str]:
@@ -314,10 +324,6 @@ class Dataset:
             self._get_raw_data(did).copy(deep=False)
         )
 
-        # the placeholder of zero segments, when set, joins as an
-        # empty string instead of literally
-        empty = getattr(self, "_empty", None)
-
         selected = {}
         for name in columns:
             if name not in view:
@@ -337,14 +343,29 @@ class Dataset:
                     # from the pronunciation column when the table
                     # holds no final column; the other segments split
                     # from the same source are stored along with it
-                    source = "final" if "final" in view else "pronunciation"
-                    if source in view:
-                        parser = (
-                            preprocessing.parse_final
-                            if source == "final"
-                            else preprocessing.parse_syllable
+                    if "final" in view:
+                        final_values = view["final"]
+                        if self._empty_value:
+                            segments = preprocessing.parse_final(final_values) \
+                                .replace("", self._empty_value)
+                            # A placeholder final marks all three segments
+                            # as zero, not just the missing parse results.
+                            segments.loc[
+                                final_values.eq(self._empty_value).fillna(False),
+                                :
+                            ] = self._empty_value
+                        else:
+                            segments = preprocessing.parse_final(final_values)
+                        for part in segments.columns:
+                            if part not in view:
+                                view[part] = segments[part]
+
+                    elif "pronunciation" in view:
+                        segments = preprocessing.parse_syllable(
+                            view["pronunciation"]
                         )
-                        segments = parser(view[source])
+                        if self._empty_value:
+                            segments = segments.replace("", self._empty_value)
                         for part in segments.columns:
                             if part not in view:
                                 view[part] = segments[part]
@@ -356,6 +377,8 @@ class Dataset:
                         segments = preprocessing.parse_syllable(
                             view["pronunciation"]
                         )
+                        if self._empty_value:
+                            segments = segments.replace("", self._empty_value)
                         for part in segments.columns:
                             if part not in view:
                                 view[part] = segments[part]
@@ -372,6 +395,8 @@ class Dataset:
                         segments = preprocessing.parse_syllable(
                             view["pronunciation"]
                         )
+                        if self._empty_value:
+                            segments = segments.replace("", self._empty_value)
                         for part in segments.columns:
                             if part not in view:
                                 view[part] = segments[part]
@@ -381,8 +406,10 @@ class Dataset:
                         for part in ("medial", "nucleus", "coda")
                     ):
                         covered = [
-                            view[part].mask(view[part] == empty, "")
-                            if empty is not None else view[part]
+                            view[part].mask(
+                                view[part] == self._empty_value, ""
+                            )
+                            if self._empty_value else view[part]
                             for part in ("medial", "nucleus", "coda")
                         ]
                         view[name] = covered[0].str.cat(covered[1:]) \
@@ -400,8 +427,10 @@ class Dataset:
                         for part in ("initial", "final", "tone")
                     ):
                         covered = [
-                            view[part].mask(view[part] == empty, "")
-                            if empty is not None else view[part]
+                            view[part].mask(
+                                view[part] == self._empty_value, ""
+                            )
+                            if self._empty_value else view[part]
                             for part in ("initial", "final", "tone")
                         ]
                         view[name] = covered[0].str.cat(covered[1:]) \
@@ -922,27 +951,30 @@ class BeidazihuiDataset(Dataset):
     def __init__(
         self,
         cache_dir: str,
-        empty: str | None = "∅",
-        name: str = "beidazihui"
+        name: str = "beidazihui",
+        empty_value: str | None = "∅",
     ):
         """
         Parameters
         ----------
         cache_dir : str
             Path of the directory where cached files are stored.
-        empty : str, default="∅"
-            String representing empty initial, final or tone. If None,
-            empty values are kept as is.
         name : str, default="beidazihui"
             Name of the dataset.
+        empty_value : str or None, default="∅"
+            Placeholder for zero segments. Use None or an empty string to
+            leave parsed zero segments unmarked.
         """
 
         super().__init__(
             name=name,
-            description="Hanyu fangyin zihui (漢語方音字彙) dialect pronunciation data."
+            description=(
+                "Hanyu fangyin zihui (漢語方音字彙) dialect "
+                "pronunciation data."
+            ),
+            empty_value=empty_value,
         )
         self._cache_dir = os.path.abspath(cache_dir)
-        self._empty = empty
 
     @functools.cached_property
     def _characters(self) -> pandas.DataFrame:
@@ -1020,14 +1052,16 @@ class BeidazihuiDataset(Dataset):
         Returns
         -------
         data : pandas.DataFrame
-            Table of dialect pronunciation data, with the empty initial
-            and final segments replaced by the placeholder.
+            Table of dialect pronunciation data, with empty initial,
+            final, and tone segments replaced by the placeholder.
 
         Notes
         -----
         If the data file does not exist, it is downloaded from the project
         page first. The raw VALUE is already segmented by dots, and a "/"
         in the tone segment marks alternate tone values of one reading.
+        Empty initial, final, and tone segments are replaced by the
+        configured zero-segment placeholder when it is non-empty.
         """
 
         path = os.path.join(self._cache_dir, "characters.tsv")
@@ -1039,7 +1073,17 @@ class BeidazihuiDataset(Dataset):
 
         # keep Chinese characters only, filter out non-character entries
         # like "E" used for initial/final charts
-        data = data[data["CHARACTER"].str.match(r"[\u4e00-\u9fff]", na=False)]
+        no_value = (
+            ~data["CHARACTER"].str.match(r"[\u4e00-\u9fff]", na=False)
+            | data["VALUE"].isna()
+            | data["VALUE"].eq("")
+        )
+        if no_value.any():
+            logger.warning(
+                f"dropped {no_value.sum()} record(s) without a character "
+                f"or pronunciation value of dialect {did}"
+            )
+            data = data[~no_value]
 
         # the raw VALUE is already segmented by dots or spaces, e.g.
         # "t.i.ŋ.⁵⁵" -> ["t", "i", "ŋ", "⁵⁵"]; the first segment is the
@@ -1055,25 +1099,12 @@ class BeidazihuiDataset(Dataset):
         data["initial"] = preprocessing.clean_ipa(data["initial"], force=True)
         data["final"] = preprocessing.clean_ipa(data["final"], force=True)
 
-        data.replace("", pandas.NA, inplace=True)
+        if self._empty_value:
+            data[["initial", "final", "tone"]] = data[
+                ["initial", "final", "tone"]
+            ].replace("", self._empty_value)
+
         data = data.rename(columns={"CHARACTER": "character"})
-
-        # drop records without any valid feature value
-        no_value = data[["initial", "final", "tone"]].isna().all(axis=1)
-        if no_value.any():
-            logger.warning(
-                f"dropped {no_value.sum()} record(s) without any valid "
-                f"feature value of dialect {did}"
-            )
-            data = data[~no_value]
-
-        # replace the empty initial and final segments with the
-        # placeholder as requested, e.g. zero initials; empty tones are
-        # readings without a tone value and are kept as missing
-        if self._empty is not None:
-            data[["initial", "final"]] = data[["initial", "final"]].fillna(
-                self._empty
-            )
 
         return data[[
             "character",
@@ -1455,22 +1486,28 @@ class MCPDictDataset(Dataset):
     def __init__(
         self,
         cache_dir: str,
-        empty: str | None = '∅',
-        name: str = 'MCPDict'
+        name: str = "MCPDict",
+        empty_value: str | None = "∅",
     ):
-        """
-        Parameters:
-            cache_dir: 缓存文件所在目录路径
-            empty: 代表零声母/零韵母/零声调的字符串，为 None 时保持原状
-            name: 数据集名称
+        """Initialize an MCPDict dataset.
+
+        Parameters
+        ----------
+        cache_dir : str
+            Directory containing cached source files.
+        name : str, default="MCPDict"
+            Dataset name.
+        empty_value : str or None, default="∅"
+            Placeholder for zero segments. Use None or an empty string to
+            leave parsed zero segments unmarked.
         """
 
         super().__init__(
             name=name,
-            description="MCPDict (漢字音典) dialect pronunciation data."
+            description="MCPDict (漢字音典) dialect pronunciation data.",
+            empty_value=empty_value,
         )
         self._cache_dir = os.path.abspath(cache_dir)
-        self._empty = empty
 
     @functools.cached_property
     def tone_map(self) -> pandas.DataFrame:
