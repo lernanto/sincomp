@@ -607,6 +607,77 @@ class TestDataset(PatchedTestCase):
         self.assertEqual(self.dataset["final"][row], "iɛ̃")
         self.assertEqual(self.dataset["pronunciation"][row], "iɛ̃45")
 
+    def test_split_empty_segments_use_placeholder(self):
+        source = make_long()
+        row = source.loc[
+            (source["did"] == "08533") & (source["cid"] == "0024"),
+            ["did", "cid", "character", "final"],
+        ].iloc[[0]]
+        data = dataset.Dataset(row)
+
+        self.assertEqual(data["medial"].iloc[0], "∅")
+        self.assertEqual(data["nucleus"].iloc[0], "u")
+        self.assertEqual(data["coda"].iloc[0], "∅")
+
+        row = source.loc[
+            (source["did"] == "08533") & (source["cid"] == "0046"),
+            ["did", "cid", "character", "pronunciation"],
+        ].iloc[[0]]
+        data = dataset.Dataset(row, empty_value="ZERO")
+
+        self.assertEqual(data["coda"].iloc[0], "ZERO")
+
+    def test_missing_and_placeholder_finals_split_independently(self):
+        source = make_long()
+        table = source.loc[
+            (source["did"] == "08533")
+            & source["cid"].isin(["0024", "0046"]),
+            ["did", "cid", "character", "final"],
+        ].copy()
+        table.loc[table["cid"] == "0024", "final"] = pandas.NA
+        table.loc[table["cid"] == "0046", "final"] = "∅"
+        data = dataset.Dataset(table)
+
+        segments = data[["cid", "medial", "nucleus", "coda"]]
+        missing = segments.loc[
+            segments["cid"] == "0024", ["medial", "nucleus", "coda"]
+        ]
+        placeholder = segments.loc[
+            segments["cid"] == "0046", ["medial", "nucleus", "coda"]
+        ]
+
+        self.assertTrue(missing.isna().all().all())
+        self.assertListEqual(
+            placeholder.iloc[0].tolist(),
+            ["∅", "∅", "∅"],
+        )
+
+    def test_empty_value_none_leaves_empty_segments_unmarked(self):
+        source = make_long()
+        row = source.loc[
+            (source["did"] == "08533") & (source["cid"] == "0024"),
+            ["did", "cid", "character", "final"],
+        ].iloc[[0]]
+        data = dataset.Dataset(row, empty_value=None)
+
+        self.assertEqual(data["medial"].iloc[0], "")
+        self.assertEqual(data["nucleus"].iloc[0], "u")
+        self.assertEqual(data["coda"].iloc[0], "")
+
+    def test_join_segments_omits_placeholder(self):
+        source = make_long()
+        row = source.loc[
+            (source["did"] == "08533") & (source["cid"] == "0024"),
+            [
+                "did", "cid", "character", "initial", "medial",
+                "nucleus", "coda", "tone",
+            ],
+        ].iloc[[0]]
+        data = dataset.Dataset(row, empty_value="∅")
+
+        self.assertEqual(data["final"].iloc[0], "u")
+        self.assertEqual(data["pronunciation"].iloc[0], "xu533")
+
     def test_getitem_view_cached(self):
         # a view column missing from the raw data is joined at most once
         # per dialect, the joined columns are cached per dialect on the
@@ -799,7 +870,7 @@ class TestDataset(PatchedTestCase):
         row = output[output["cid"] == "0538"].index[0]
         self.assertListEqual(
             output.loc[row, ["final", "pronunciation"]].tolist(),
-            ["iɛ̃", "∅iɛ̃45"]
+            ["iɛ̃", "iɛ̃45"]
         )
         # the final is complete even when the tone is missing, while the
         # pronunciation is missing
@@ -834,7 +905,7 @@ class TestDataset(PatchedTestCase):
         self.assertTrue(pandas.isna(output.loc[0, "character"]))
         self.assertListEqual(
             output.iloc[0, [0, 1, 3, 4, 5, 6, 7, 8, 9]].tolist(),
-            ["08533", "0024", "x", "", "u", "", "533", "u", "xu533"],
+            ["08533", "0024", "x", "∅", "u", "∅", "533", "u", "xu533"],
         )
 
     def test_pronunciation_column(self):
@@ -1409,7 +1480,7 @@ class TestBeidazihuiDataset(PatchedTestCase):
         # segments on demand
         row = data[data["character"] == "丁"].iloc[0]
         self.assertEqual(row["initial"], "t")
-        self.assertEqual(row["medial"], "")
+        self.assertEqual(row["medial"], "∅")
         self.assertEqual(row["nucleus"], "i")
         self.assertEqual(row["coda"], "ŋ")
         self.assertEqual(row["tone"], "⁵⁵")
@@ -1438,6 +1509,57 @@ class TestBeidazihuiDataset(PatchedTestCase):
         self.assertEqual(row["nucleus"], "i")
         self.assertEqual(row["tone"], "⁵⁵")
 
+    def test_get_raw_data_zero_initial_and_tone(self):
+        data = self.dataset._characters
+        data = data[
+            (data["DOCULECT"] == "Beijing")
+            & data["CHARACTER"].isin(["一", "丁", "七", "丈", "三"])
+        ].copy()
+        data.loc[data["CHARACTER"] == "一", "VALUE"] = ".i."
+        data.loc[data["CHARACTER"] == "丁", "VALUE"] = "t..⁵⁵"
+        data.loc[data["CHARACTER"] == "七", "VALUE"] = pandas.NA
+        data.loc[data["CHARACTER"] == "丈", "VALUE"] = ""
+
+        missing_character = data[data["CHARACTER"] == "三"].copy()
+        missing_character["CHARACTER"] = pandas.NA
+        empty_character = data[data["CHARACTER"] == "三"].copy()
+        empty_character["CHARACTER"] = ""
+        data = pandas.concat(
+            [data, missing_character, empty_character],
+            ignore_index=True,
+        )
+        self.dataset._characters = data
+
+        data = self.dataset._get_raw_data("Beijing").set_index("character")
+
+        self.assertListEqual(data.index.tolist(), ["一", "丁", "三"])
+        self.assertEqual(data.loc["一", "initial"], "∅")
+        self.assertEqual(data.loc["一", "tone"], "∅")
+        self.assertEqual(data.loc["丁", "final"], "∅")
+        segments = self.dataset._get_view(
+            "Beijing", ["medial", "nucleus", "coda"]
+        )
+        self.assertEqual(segments.loc[1].tolist(), ["∅", "∅", "∅"])
+
+    def test_get_raw_data_empty_segments_without_placeholder(self):
+        data_set = dataset.BeidazihuiDataset(
+            os.path.join(mock_cache_dir, "beidazihui"),
+            empty_value="",
+        )
+        data = self.dataset._characters
+        data = data[
+            (data["DOCULECT"] == "Beijing")
+            & (data["CHARACTER"] == "一")
+        ].copy()
+        data.loc[:, "VALUE"] = ".i."
+        data_set._characters = data
+
+        data = data_set._get_raw_data("Beijing").iloc[0]
+
+        self.assertEqual(data["initial"], "")
+        self.assertEqual(data["tone"], "")
+        self.assertEqual(data["final"], "i")
+
     def test_get_data_space_segments(self):
         # segments in VALUE may be separated by spaces instead of dots;
         # unlike the two-vowel finals iu and ui, the first vowel of the
@@ -1449,14 +1571,14 @@ class TestBeidazihuiDataset(PatchedTestCase):
         self.assertEqual(row["nucleus"], "uː")
         self.assertEqual(row["tone"], "³³")
 
-    def test_get_data_missing_tone(self):
-        # a phone without tone is kept with an empty tone value
+    def test_get_data_zero_tone(self):
+        # an empty final segment in VALUE marks a zero tone
         data = self.dataset.get_data("Xiamen")
         row = data[data["character"] == "冷"].iloc[0]
         self.assertEqual(row["initial"], "l")
         self.assertEqual(row["nucleus"], "ɪ")
         self.assertEqual(row["coda"], "ŋ")
-        self.assertTrue(pandas.isna(row["tone"]))
+        self.assertEqual(row["tone"], "∅")
 
     def test_dialect_ids(self):
         self.assertListEqual(
