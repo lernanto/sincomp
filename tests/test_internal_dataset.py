@@ -810,33 +810,45 @@ class TestDataset(PatchedTestCase):
             character_only_data["character"].tolist(),
         )
 
-    def test_missing_identity_is_rejected_without_rewriting_raw_data(self):
+    def test_raw_data_drops_records_without_required_identity(self):
         source = make_long()
         missing_fields = dataset.Dataset(source.iloc[[0]][["did", "initial"]])
         with self.assertRaisesRegex(KeyError, "cid"):
             missing_fields.get_data(source.iloc[0]["did"])
 
         source_with_characters = make_long()
-        missing_values_data = source_with_characters.iloc[[0]][
+        missing_values_data = source_with_characters.iloc[:2][
             ["did", "cid", "character"]
         ].copy()
-        missing_values_data["cid"] = pandas.NA
+        missing_values_data.loc[
+            missing_values_data.index[1], "cid"
+        ] = pandas.NA
         missing_values = dataset.Dataset(missing_values_data)
-        self.assertTrue(missing_values["cid"].isna().all())
-        self.assertEqual(
-            missing_values["character"].iloc[0],
-            source_with_characters.iloc[0]["character"],
-        )
+        raw = missing_values._get_raw_data(missing_values_data.iloc[0]["did"])
+        self.assertEqual(len(raw), 1)
+        self.assertEqual(raw["cid"].iloc[0], source_with_characters.iloc[0]["cid"])
+        self.assertFalse(raw["cid"].isna().any())
+        self.assertTrue(missing_values._data["cid"].isna().any())
 
-        character_only_data = source_with_characters.iloc[[0]][
+        character_only_data = source_with_characters.iloc[:2][
             ["did", "character"]
-        ]
+        ].copy()
+        character_only_data.loc[
+            character_only_data.index[1], "character"
+        ] = pandas.NA
         character_only = dataset.Dataset(character_only_data)
         self.assertNotIn("cid", character_only._data.columns)
-        character = character_only_data.iloc[0]["character"]
-        self.assertEqual(character_only["cid"].tolist(), [character])
+        did = character_only_data.iloc[0]["did"]
+        raw = character_only._get_raw_data(did)
+        self.assertEqual(len(raw), 1)
+        self.assertFalse(raw["character"].isna().any())
+        self.assertEqual(
+            character_only["cid"].tolist(),
+            [source_with_characters.iloc[0]["character"]],
+        )
         self.assertListEqual(
-            character_only.characters.index.tolist(), [character]
+            character_only.characters.index.tolist(),
+            [source_with_characters.iloc[0]["character"]],
         )
         self.assertEqual(character_only.characters.index.name, "cid")
 
@@ -1153,16 +1165,12 @@ class TestFileDataset(PatchedTestCase):
                 raw = make_long().iloc[:4][
                     ["cid", "character", "initial", "final", "tone"]
                 ].copy()
-                if identity == "cid":
-                    raw = raw.drop(columns="character")
-                else:
+                if identity == "character":
                     raw = raw.drop(columns="cid")
                 features = ["initial", "final", "tone"]
                 valid_identity = raw.iloc[0][identity]
                 raw.loc[1, identity] = pandas.NA
                 raw.loc[2, features] = pandas.NA
-                raw.loc[3, identity] = pandas.NA
-                raw.loc[3, features] = pandas.NA
                 with (
                     unittest.mock.patch.object(
                         dataset.pandas, "read_csv", return_value=raw
@@ -1173,10 +1181,15 @@ class TestFileDataset(PatchedTestCase):
                 ):
                     data = source._get_raw_data(did)
 
-                self.assertEqual(len(data), 1)
-                self.assertEqual(data.iloc[0][identity], valid_identity)
+                self.assertEqual(len(data), 2)
+                self.assertListEqual(
+                    data[identity].tolist(),
+                    [valid_identity, raw.iloc[3][identity]],
+                )
                 warning.assert_called_once()
-                self.assertIn("dropped 3 record(s)", warning.call_args.args[0])
+                self.assertIn(
+                    "dropped 2 record(s)", warning.call_args.args[0]
+                )
 
     def test_raw_data_without_feature_columns_raises_value_error(self):
         did = make_long().iloc[0]["did"]
@@ -1360,6 +1373,31 @@ class TestMCPDictDataset(PatchedTestCase):
         self.assertIsInstance(tone_map, pandas.DataFrame)
         self.assertListEqual(tone_map.index.levels[0].tolist(), ["無極", "趙縣"])
         self.assertTupleEqual(tone_map.loc["無極"].shape, (5, 2))
+
+    def test_get_raw_data_drops_records_without_character(self):
+        self.dataset.tone_map
+        raw = pandas.DataFrame(
+            [
+                ("丁", "tiŋ1", None),
+                (pandas.NA, "tiŋ1", None),
+                ("三", pandas.NA, None),
+            ],
+            columns=["character", "ipa", "note"],
+        )
+
+        with (
+            unittest.mock.patch.object(
+                dataset.pandas, "read_csv", return_value=raw
+            ),
+            unittest.mock.patch.object(
+                dataset.logger, "warning"
+            ) as warning,
+        ):
+            data = self.dataset._get_raw_data("無極")
+
+        self.assertListEqual(data["character"].tolist(), ["丁"])
+        warning.assert_called_once()
+        self.assertIn("dropped 2 record(s)", warning.call_args.args[0])
 
     def test_get_data(self):
         data = self.dataset.get_data("無極")

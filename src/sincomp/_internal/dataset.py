@@ -262,10 +262,11 @@ class Dataset:
             raise KeyError(did)
 
         data = self._data[self._data["did"] == did]
-        if "cid" not in data and "character" not in data:
+        identity = "cid" if "cid" in data else "character"
+        if identity not in data:
             raise KeyError("cid")
 
-        return data
+        return data[data[identity].notna()]
 
     def _get_view(
         self, did: str, col: str | list[str]
@@ -849,18 +850,21 @@ class FileDataset(Dataset):
         -------
         data : pandas.DataFrame
             Table of the dialect pronunciation data, holding only the
-            columns really provided by the data file; records without
-            any valid feature value are dropped, and the feature value
-            columns missing from it are derived on demand from the
-            recorded final or pronunciation columns when the data is
-            accessed.
+            columns really provided by the data file. Records without a
+            valid character ID or any valid feature value are dropped;
+            feature columns missing from the file are derived on demand
+            from the recorded final or pronunciation columns.
         """
 
         data = pandas.read_csv(
             self._file_map[did], dtype=str, encoding="utf-8"
         )
 
-        if "cid" not in data and "character" not in data:
+        if "cid" in data:
+            identity = "cid"
+        elif "character" in data:
+            identity = "character"
+        else:
             raise KeyError("cid")
 
         features = [name for name in _FEATURE_COLUMNS if name in data]
@@ -869,14 +873,12 @@ class FileDataset(Dataset):
                 f"{did} data must contain any of {', '.join(_FEATURE_COLUMNS)}"
             )
 
-        # drop records without a character identity or any valid feature
-        identities = [name for name in ("cid", "character") if name in data]
-        no_value = data[identities].isna().all(axis=1) \
-            | data[features].isna().all(axis=1)
+        # drop records without a valid character identity or feature value
+        no_value = data[identity].isna() | data[features].isna().all(axis=1)
         if no_value.any():
             logger.warning(
-                f"dropped {no_value.sum()} record(s) without any valid "
-                f"feature value or character identity of dialect {did}"
+                f"dropped {no_value.sum()} record(s) without character "
+                f"identity or any valid feature value of dialect {did}"
             )
             data = data[~no_value]
 
@@ -1367,12 +1369,15 @@ class CCRDataset(Dataset):
 
         data.replace('', pandas.NA, inplace=True)
 
-        # drop records without any valid feature value
-        no_value = data[["initial", "final", "tone"]].isna().all(axis=1)
+        # drop records without a character ID or any valid feature value
+        no_value = (
+            data["cid"].isna()
+            | data[["initial", "final", "tone"]].isna().all(axis=1)
+        )
         if no_value.any():
             logger.warning(
-                f"dropped {no_value.sum()} record(s) without any valid "
-                f"feature value of dialect {did}"
+                f"dropped {no_value.sum()} record(s) without character ID "
+                f"or any valid feature value of dialect {did}"
             )
             data = data[~no_value]
 
@@ -1755,12 +1760,12 @@ class MCPDictDataset(Dataset):
             "", pandas.NA
         )
 
-        # drop records without any valid pronunciation
-        no_value = data["pronunciation"].isna()
+        # drop records without a character identity or pronunciation
+        no_value = data["character"].isna() | data["pronunciation"].isna()
         if no_value.any():
             logger.warning(
-                f"dropped {no_value.sum()} record(s) without any valid "
-                f"pronunciation of dialect {did}"
+                f"dropped {no_value.sum()} record(s) without a character "
+                f"or pronunciation of dialect {did}"
             )
             data = data[~no_value]
 
@@ -2450,7 +2455,10 @@ class ZhongguoyuyanDataset(Dataset):
         data.replace('', pandas.NA, inplace=True)
 
         # drop records without any valid feature value
-        no_value = data[["initial", "final", "tone"]].isna().all(axis=1)
+        no_value = (
+            data["cid"].isna()
+            | data[["initial", "final", "tone"]].isna().all(axis=1)
+        )
         if no_value.any():
             logger.warning(
                 f"dropped {no_value.sum()} record(s) without any valid "
