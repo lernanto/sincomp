@@ -138,14 +138,51 @@ class TestSimilarity(unittest.TestCase):
             similarity.chi2(data, n_features=2),
             numpy.zeros((2, 2)),
         )
-        # an entirely empty input divides by a zero feature frequency and
-        # yields NaN conditional entropies; tolerated until the zero
-        # division is fixed uniformly
-        result = similarity.entropy(data, n_features=2)
-        self.assertTrue(
-            numpy.all(numpy.isnan(result) | (result == 0)),
-            msg=f"unexpected entropy values: {result}",
+        numpy.testing.assert_array_equal(
+            similarity.entropy(data, n_features=2),
+            numpy.zeros((2, 2)),
         )
+
+    def test_missing_source_feature_is_ignored(self):
+        # a dialect without any value of a feature cannot score that
+        # feature, so its other features alone decide its scores
+        dialects = ("08533", "23C57")
+        data = numpy.column_stack([
+            self.wide[(did, feat)].to_numpy(dtype=object)
+            for did in dialects
+            for feat in ("initial", "tone")
+        ])
+        data[:, 0] = ""
+        for measure in (similarity.chi2, similarity.entropy):
+            with self.subTest(measure=measure.__name__):
+                result = measure(data, n_features=2)
+                self.assertTrue(numpy.isfinite(result).all())
+                # the same destination features, but the tone alone as
+                # the source feature
+                expected = measure(
+                    data[:, (1, 3)], data, n_features=1, n_targets=2,
+                )
+                numpy.testing.assert_allclose(result[0], expected[0])
+
+    def test_zero_cooccurrence_scores_nan(self):
+        # features with values but without any co-occurring character
+        # cannot be scored and yield NaN
+        src = numpy.array([["p"], ["t"], [""], [""]], dtype=object)
+        dest = numpy.array([[""], [""], ["a"], ["b"]], dtype=object)
+        for measure in (similarity.chi2, similarity.entropy):
+            with self.subTest(measure=measure.__name__):
+                result = measure(src, dest, n_features=1, n_targets=1)
+                self.assertTrue(numpy.isnan(result).all())
+
+    def test_empty_destination_feature_contributes_zero(self):
+        # a destination feature without any value has no uncertainty to
+        # predict and contributes 0
+        src = numpy.array([["p"], ["t"], [""], [""]], dtype=object)
+        dest = numpy.full((4, 1), "", dtype=object)
+        for measure in (similarity.chi2, similarity.entropy):
+            with self.subTest(measure=measure.__name__):
+                result = measure(src, dest, n_features=1, n_targets=1)
+                numpy.testing.assert_array_equal(result, numpy.zeros((1, 1)))
 
     def test_nan_input_is_rejected(self):
         data = self.wide.loc[
