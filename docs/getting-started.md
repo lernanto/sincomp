@@ -1,10 +1,14 @@
 # Getting started
 
-This walkthrough creates a small simulated dataset, pivots its long-form
-records into a wide table, and computes pairwise similarities. It needs no
-external data download.
+This walkthrough creates a small simulated dataset, crosses its pronunciation
+features pairwise, pivots the long-form records into wide tables, and computes
+pairwise conditional entropies. It needs no external data download.
 
 ```python
+import itertools
+
+import numpy as np
+
 import sincomp.datasets
 import sincomp.metrics
 import sincomp.preprocessing
@@ -21,27 +25,61 @@ dataset = sincomp.datasets.make_dataset(
     seed=0,
 )
 
-wide = sincomp.preprocessing.long_to_wide(
-    dataset[[
-        "cid", "did", "initial", "medial", "nucleus", "coda", "tone",
-    ]],
+features = ["initial", "medial", "nucleus", "coda", "tone"]
+long = dataset[["cid", "did", *features]].copy()
+
+# cross every pair of the five features
+pairs = []
+for first, second in itertools.combinations(features, 2):
+    pair = f"{first}_{second}"
+    observed = long[first].notna() & long[second].notna()
+    values = np.full(len(long), np.nan, dtype=object)
+    values[observed] = (
+        long.loc[observed, first].astype(str)
+        + "_"
+        + long.loc[observed, second].astype(str)
+    )
+    long[pair] = values
+    pairs.append(pair)
+
+source = sincomp.preprocessing.long_to_wide(
+    long,
     index="cid",
     columns="did",
-    values=["initial", "medial", "nucleus", "coda", "tone"],
+    values=pairs,
+    aggfunc=lambda values: " ".join(values.dropna()),
+    fill_value="",
+)
+target = sincomp.preprocessing.long_to_wide(
+    long,
+    index="cid",
+    columns="did",
+    values=features,
     aggfunc=lambda values: " ".join(values.dropna()),
     fill_value="",
 )
 
-distances = sincomp.metrics.dialect_distances(
-    wide.to_numpy(dtype=object),
-    n_features=5,
-)
+entropies = sincomp.metrics.conditional_entropy(source, target)
+
+# normalize every destination column by the destination dialect's
+# conditional entropy of predicting itself, clip negative excess
+# uncertainties to zero, and zero the diagonal
+values = entropies.to_numpy(copy=True)
+values -= np.nan_to_num(values.diagonal(), nan=0.0)
+np.clip(values, 0.0, None, out=values)
+np.fill_diagonal(values, 0.0)
+distances = (values + values.T) / 2
 print(distances.shape)
 ```
 
 The resulting matrix has one row and column per dialect, so its shape is
-`(5, 5)`. The example combines repeated readings in a cell with spaces and
-uses an object-dtype NumPy array for the string table.
+`(5, 5)`. The ten crossed features of one dialect predict the five raw
+features of another; every destination column is normalized by the
+destination dialect's conditional entropy of predicting itself, negative
+excess uncertainties are clipped to zero, the diagonal is zero, and the
+two directions are averaged into a symmetric distance. The example
+leaves a pair missing when either input is NaN, and joins repeated
+readings in a wide cell with spaces.
 
 ## Use a built-in dataset
 

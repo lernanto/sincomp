@@ -1,66 +1,128 @@
-# Dialect similarity and distance
+# Dialect similarity and conditional entropy
 
-Use `sincomp.metrics.dialect_chi2_similarity()` to score how similar the
-pronunciation-feature distributions of dialects are, and
-`sincomp.metrics.dialect_distances()` to express the same relationship
-as distances. Both return a matrix with one row per source dialect and
-one column per target dialect.
+Use `sincomp.metrics.chi2_similarity()` to score dialect similarity and
+`sincomp.metrics.conditional_entropy()` to measure how well source dialects
+predict destination dialects. Both functions return a directional matrix with
+one row per source dialect and one column per destination dialect.
 
 ## Input layout
 
-For a NumPy input, each row represents a character. Each dialect occupies
-a contiguous block of `n_features` columns (five by default for
-initial, medial, nucleus, coda, and tone). Cells contain
-whitespace-separated feature values; empty strings represent missing
-values.
+The metrics consume feature tables whose selected features have already been
+constructed by the caller. For NumPy inputs, each row represents a character,
+and each source dialect occupies a contiguous block of `n_features` columns;
+a NumPy destination occupies `n_targets` columns per dialect.
+DataFrame inputs use `(dialect, feature)` column groups. Each cell contains
+whitespace-separated tokens; an empty string represents a missing value.
+Multiple values in one cell are separated by spaces, for example
+`"∅ u"`. Missing values must be empty strings; NaN values are rejected.
+Each feature block is binary-vectorized and L1-normalized. Duplicate tokens
+within one cell therefore count only once.
 
-For example, the following array contains two dialect blocks:
+## Directional measures
+
+In the example below, the crossed features of the source dialects are
+compared with the raw features of the destination dialects, so the features
+are built before the metrics are called:
 
 ```python
+import itertools
+
 import numpy as np
+import pandas as pd
 
-wide = np.array(
-    [
-        ["x", "∅", "u", "∅", "533", "ɦ", "u", "ɛ", "∅", "31"],
-        ["p", "∅", "u", "∅", "533", "ɓ", "∅", "ɛ", "∅", "31"],
-        ["ph", "u", "ə", "∅", "45", "ph", "∅", "u", "∅", "44"],
-    ],
+from sincomp.metrics import conditional_entropy
+from sincomp.preprocessing import long_to_wide
+
+# the long-form records of two dialects, one row per character
+long = pd.DataFrame([
+    ("08533", "0024", "x", "∅", "u", "∅", "533"),
+    ("08533", "0028", "p", "∅", "u", "∅", "533"),
+    ("08533", "0059", "ph", "u", "ə", "∅", "45"),
+    ("23C57", "0024", "ɦ", "u", "ɛ", "∅", "31"),
+    ("23C57", "0028", "ɓ", "∅", "ɛ", "∅", "31"),
+    ("23C57", "0059", "ph", "∅", "u", "∅", "44"),
+], columns=[
+    "did", "cid", "initial", "medial", "nucleus", "coda", "tone",
+])
+
+# cross the five raw features pairwise
+features = ["initial", "medial", "nucleus", "coda", "tone"]
+for first, second in itertools.combinations(features, 2):
+    long[f"{first}_{second}"] = (
+        long[first].astype(str) + "_" + long[second].astype(str)
+    )
+pairs = [
+    f"{first}_{second}"
+    for first, second in itertools.combinations(features, 2)
+]
+
+# the crossed features of the source dialects and the raw features of
+# the destination dialects
+source = long_to_wide(
+    long,
+    index="cid",
+    columns="did",
+    values=pairs,
+    aggfunc=lambda values: " ".join(values.dropna()),
+    fill_value="",
 )
+dest = long_to_wide(
+    long,
+    index="cid",
+    columns="did",
+    values=features,
+    aggfunc=lambda values: " ".join(values.dropna()),
+    fill_value="",
+)
+
+entropies = conditional_entropy(source, dest)
+
+# normalize every destination column by the destination dialect's
+# conditional entropy of predicting itself, clip negative excess
+# uncertainties to zero, and zero the diagonal
+values = entropies.to_numpy(copy=True)
+values -= np.nan_to_num(values.diagonal(), nan=0.0)
+np.clip(values, 0.0, None, out=values)
+np.fill_diagonal(values, 0.0)
+distances = pd.DataFrame(
+    (values + values.T) / 2,
+    index=entropies.index,
+    columns=entropies.columns,
+)
+print(distances.shape)  # (2, 2)
 ```
 
-## Similarity or distance
+- `chi2_similarity` compares every source feature with every target feature
+  and keeps the largest standardized chi-square score for each target feature,
+  averaging these maxima over the target features. Larger values indicate
+  greater similarity.
+- `conditional_entropy` computes the conditional entropy from each source
+  dialect to each destination dialect, keeping the lowest conditional entropy
+  over the source features for each destination feature and summing these
+  minima over the destination features. Smaller values indicate stronger
+  predictive power.
 
-```python
-from sincomp.metrics import dialect_chi2_similarity, dialect_distances
+The measures are returned in the requested direction. They are not
+symmetrized; when a symmetric distance is needed, callers can normalize
+every destination column against the self-entropy on the diagonal and
+combine the forward and reverse results themselves, as the example above
+does. The `sincomp dialect-distances` CLI writes a symmetric
+conditional-entropy matrix the same way: it normalizes every destination
+column by the destination dialect's conditional entropy of predicting
+itself, clips negative excess uncertainties to zero, zeroes the
+diagonal, and averages the result with its transpose.
 
-scores = dialect_chi2_similarity(wide, n_features=5)
-print(scores.shape)  # (2, 2)
+For NumPy inputs, `n_features` specifies the number of preconstructed source
+feature columns per dialect, and `n_targets` the number of target feature
+columns per dialect; the two counts are independent, and `n_targets` is
+required when `dest` is an array. DataFrame inputs infer both counts from
+their column groups. Set `n_jobs` to parallelize block calculations; the
+default runs sequentially.
 
-distances = dialect_distances(wide, n_features=5, metric="entropy")
-```
-
-- `dialect_chi2_similarity` computes a normalized chi-square statistic.
-  Larger values indicate greater predictive similarity.
-- `dialect_distances(metric="entropy")` computes conditional entropies
-  and averages the two directions into a distance. Smaller values mean
-  that one dialect's feature values predict the other's more strongly.
-  The chi-square measure has no distance interpretation for dialect
-  sets of different sizes, so only the entropy measure is currently
-  supported.
-
-When `dest` is omitted, the functions compare `src` with itself. Pass a
-second table as `dest` to compare two different sets of dialects. The
-number of features is set by
-`n_features` for NumPy inputs, while a wide DataFrame input infers it
-from its column groups. `n_jobs=None` runs
-sequentially; set `n_jobs` to a job count supported by joblib to
-parallelize block calculations.
-
-The underlying measures are directional, so both functions average the
-result of comparing `(src, dest)` with the result of comparing
-`(dest, src)`; the output does not depend on the order of the two
-tables. When `src` and `dest` hold the same dialects, the result is a
-square matrix that is exactly symmetric.
+The `sincomp dialect-distances` CLI constructs all unordered pairs of the
+selected raw feature columns on each long-form record. If either raw value is
+NaN, that record contributes a missing value for that pair. Repeated records
+for one character and dialect are joined with spaces.
 
 ## API
 
