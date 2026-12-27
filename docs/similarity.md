@@ -122,7 +122,11 @@ default runs sequentially.
 The `sincomp dialect-distances` CLI constructs all unordered pairs of the
 selected raw feature columns on each long-form record. If either raw value is
 NaN, that record contributes a missing value for that pair. Repeated records
-for one character and dialect are joined with spaces.
+for one character and dialect are joined with spaces. The CLI filters
+characters by record coverage across distinct dialects using
+`--min-coverage`, whose default is `0.1`. A value in `(0, 1]` is the
+required fraction of the dialects, a larger value the required number of
+dialects, and a value of `0` or below disables the filtering.
 
 ## API
 
