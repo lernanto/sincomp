@@ -78,7 +78,7 @@ Consult `docs/index.md` and the relevant topic guides for workflows, data conven
 - Put tests under `tests/`; do not add test files at the repository root.
 - Use Python's standard-library `unittest`. Test classes must inherit from `unittest.TestCase`, and test methods must be named `test_*`.
 - Add tests for new features and fixes. Prefer tests of public APIs and observable behavior over tests of implementation details.
-- Use fixed, minimal, reproducible test inputs. Avoid reliance on the network, caches in a user's home directory, or undeclared external services.
+- Use fixed, minimal, reproducible test inputs, and reuse them across tests instead of constructing dedicated new data for each test. Avoid reliance on the network, caches in a user's home directory, or undeclared external services.
 - Before completion, run at least the tests for the affected module. Test discovery can be run with:
 
   ```shell
@@ -87,13 +87,24 @@ Consult `docs/index.md` and the relevant topic guides for workflows, data conven
 
 - When a test fails, determine whether the failure is caused by the change. Do not weaken assertions or delete tests just to make them pass.
 
+## Code review
+
+When asked to review code, read the diff and report findings; do not run tests, linters, or other checks unless the requester explicitly asks for verification. The diff is usually the working tree against HEAD, but may range over commits, branches, or any refs the requester names; read the surrounding code when the diff alone lacks context. Cover:
+
+- Correctness: trace the changed logic end to end, especially loop and block alignment, numerical edge cases such as empty or unobserved inputs, division by zero, and NaN propagation, and every new validation path.
+- Standards: hold the changed code to the coding standards above, including the comment guidance, and flag refactoring unrelated to the change; violations in untouched code are not findings.
+- Tests: check that every new behavior, validation error, and edge case is covered by a test of public behavior as the testing requirements above demand; name the uncovered paths specifically.
+- Consistency: check that code, docstrings, comments, and the guides in `docs/` agree; after renames or behavior changes, search `src/`, `tests/`, and `docs/` for stale references.
+
+Report findings with file and line references, ordered by importance. Separate regressions caused by the change from pre-existing issues, and state explicitly when an apparent problem is a documented, deliberate choice that needs no action.
+
 ## Version control
 
 - Keep each commit focused on a complete, reviewable change, including implementation, necessary tests, and related documentation.
 - Before committing, inspect `git diff`, `git diff --cached`, and `git status` to ensure user-unrequested files, generated artifacts, caches, and experimental results are not included.
 - Use Conventional Commit messages in the format `<type>(<scope>): <imperative description>`, for example `feat(impute): add sklearn compatible imputation estimators`.
-- Keep the commit subject short and accurate. Unless the change is very small, add a list of details after a blank line.
 - Common types include `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `build`, and `chore`. Use the affected module or feature as the scope.
+- Keep the commit subject short and accurate. Unless the change is very small, add a concise list of details after a blank line.
 - Do not create commits unless explicitly instructed.
 - Do not push unless explicitly instructed. Even after creating a commit, wait for explicit permission before pushing.
 - Do not use destructive Git commands to overwrite or remove user changes. Confirm the scope before resolving conflicts or cleaning unrelated changes.
