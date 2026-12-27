@@ -1,16 +1,52 @@
-"""Command-line interface for dialect distance calculation."""
+"""Command-line interface for dialect conditional entropy calculation.
+
+The command computes the directional conditional entropies between the
+dialects of a dataset, normalizes every destination column against the
+destination dialect's conditional entropy of predicting itself, and
+writes the symmetric average to a CSV file.
+"""
 
 import argparse
+import itertools
 import os
 from typing import Sequence
 
+import numpy
+import pandas
+
 from .. import datasets
-from ..metrics import dialect_distances
+from ..metrics import conditional_entropy
 from ..preprocessing import long_to_wide
 
 
+def _pivot(
+    data: pandas.DataFrame,
+    features: Sequence[str],
+    characters: Sequence[str],
+    dialects: Sequence[str],
+) -> pandas.DataFrame:
+    """Pivot the feature values of every dialect into a wide table.
+
+    The table holds one row per character and one column group per
+    dialect, with one column per feature of the dialect.
+    """
+
+    wide = long_to_wide(
+        data,
+        index="cid",
+        columns="did",
+        values=list(features),
+        aggfunc=lambda values: " ".join(values.dropna().astype(str)),
+    )
+    columns = pandas.MultiIndex.from_product(
+        (list(dialects), list(features)),
+        names=wide.columns.names,
+    )
+    return wide.reindex(index=list(characters), columns=columns).fillna("")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    """Build the similarity command-line parser."""
+    """Build the dialect distances command-line parser."""
 
     parser = argparse.ArgumentParser(
         description="Compute the distances between dialects."
@@ -24,9 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         default=("initial", "medial", "nucleus", "coda", "tone"),
         help=(
-            "Pronunciation features to compute the distances from, "
-            "one column per feature in the dialect data; defaults to "
-            "the five segment features."
+            "Raw pronunciation columns used to construct pair features; "
+            "defaults to the five segment features."
         ),
     )
     parser.add_argument(
@@ -44,27 +79,47 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the similarity command-line interface."""
+    """Run the dialect distances command-line interface."""
 
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if len(args.features) < 2:
+        parser.error("At least two features are required.")
+    if len(set(args.features)) != len(args.features):
+        parser.error("--features values must be unique.")
 
     for value in args.dataset:
         try:
-            data = datasets.get(value)
+            dataset = datasets.get(value)
         except KeyError:
             raise SystemExit(f"unknown dataset: {value}")
 
-        name = data.name
-        # only the columns read by the pivot are accessed, so the raw
-        # data is loaded and the view columns joined for them alone
-        data = data[["cid", "did", *args.features]]
-        data = long_to_wide(
-            data,
-            index="cid",
-            columns="did",
-            values=args.features,
-            aggfunc="first",
-        ).fillna("")
+        name = dataset.name
+        data = dataset[["cid", "did", *args.features]]
+        if data["did"].nunique() == 0:
+            raise ValueError(f"Dataset {name!r} contains no dialect records.")
+
+        characters = data["cid"].drop_duplicates()
+        dialects = data["did"].drop_duplicates()
+
+        # cross the raw features pairwise
+        pair_names = []
+        for first, second in itertools.combinations(args.features, 2):
+            pair_name = f"{first}_{second}"
+            observed = data[first].notna() & data[second].notna()
+            values = pandas.Series(numpy.nan, index=data.index, dtype=object)
+            values.loc[observed] = (
+                data.loc[observed, first].astype(str)
+                + "_"
+                + data.loc[observed, second].astype(str)
+            )
+            data[pair_name] = values
+            pair_names.append(pair_name)
+
+        # the crossed features of the source dialects predict the raw
+        # features of the destination dialects
+        source = _pivot(data, pair_names, characters, dialects)
+        target = _pivot(data, args.features, characters, dialects)
 
         if len(args.dataset) > 1:
             output = os.path.join(
@@ -79,11 +134,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
         print(
-            f"compute entropy distances between "
+            f"compute conditional entropies between "
             f"{name} dialects -> {output}"
         )
         os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-        result = dialect_distances(data, metric="entropy", n_jobs=4)
+        result = conditional_entropy(source, target, n_jobs=4)
+
+        # every destination column is normalized by the destination
+        # dialect's conditional entropy of predicting itself, so a
+        # value holds the uncertainty the source dialect adds over
+        # self-prediction. An unknown self-entropy leaves its column
+        # unnormalized, and predicting better than oneself counts as
+        # predicting equally well. The diagonal is zero by definition,
+        # whether the self-entropy is known or not.
+        values = result.to_numpy(copy=True)
+        values -= numpy.nan_to_num(values.diagonal(), nan=0.0)
+        numpy.clip(values, 0.0, None, out=values)
+        numpy.fill_diagonal(values, 0.0)
+        result = pandas.DataFrame(
+            values, index=result.index, columns=result.columns
+        )
+        result = (result + result.T) / 2
         result.to_csv(output, lineterminator="\n")
     return 0
 

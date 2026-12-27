@@ -26,45 +26,18 @@ cache configuration.
 
 ## Quick start
 
-This example generates a small synthetic dataset, pivots it to a wide
-table, and computes a pairwise dialect similarity matrix without
-downloading external data:
+After installing, use the example below to load a built-in dataset:
 
 ```python
 import sincomp.datasets
-import sincomp.metrics
-import sincomp.preprocessing
 
-dataset = sincomp.datasets.make_dataset(
-    initials=["p", "t", "k"],
-    finals=["a", "i", "u"],
-    tones=["1", "2", "3"],
-    n_characters=27,
-    n_dialects=5,
-    n_iter=3,
-    seed=0,
-)
-
-wide = sincomp.preprocessing.long_to_wide(
-    dataset[["cid", "did", "initial", "final", "tone"]],
-    index="cid",
-    columns="did",
-    values=["initial", "final", "tone"],
-    aggfunc=lambda values: " ".join(values.dropna()),
-    fill_value="",
-)
-
-distances = sincomp.metrics.dialect_distances(
-    wide.to_numpy(dtype=object),
-    n_features=3,
-)
-print(distances.shape)  # (5, 5)
+dataset = sincomp.datasets.get("MCPDict")
+data = dataset.data
 ```
 
-For a real corpus, use `sincomp.datasets.get("MCPDict")`; accessing the
-dataset's records may download and cache source files. See the
-[getting-started guide](docs/getting-started.md) and
-[dataset guide](docs/datasets.md).
+See the [getting-started guide](docs/getting-started.md) for a runnable
+walkthrough and the [dataset guide](docs/datasets.md) for the available
+datasets.
 
 ## User guide
 

@@ -1,87 +1,145 @@
 # -*- coding: utf-8 -*-
 
-"""
-计算方言之间的预测相似度.
+"""Compute prediction-based similarities and distances between dialects.
 
-如果 A 方言的音类能很大程度预测 B 方言的音类，表明 A 方言到 B 方言单向的相似度高。
+These measures compare dialects by how well the phonological
+categories of one dialect predict those of another, rather than by requiring
+their surface transcriptions to be identical. Rows in the input tables must
+refer to aligned characters, and each dialect occupies a block of feature
+columns. Feature values may contain whitespace-separated tokens; the feature
+encoder treats each token as a binary presence indicator and L1-normalizes
+non-empty rows. Repeated tokens count once; if a value has :math:`m` distinct
+tokens, each encoded token is weighted :math:`1/m`. An empty string produces
+an all-zero row, and NaN is not accepted as a missing-value marker.
+
+``chi2`` compares every source feature with every target feature. For each
+target feature it retains the largest standardized chi-square score over
+source features, then averages these maxima over target features. ``entropy``
+measures directional conditional entropy: for each target feature it chooses
+the source feature with the lowest conditional entropy, then sums those
+minima over target features. Source and target feature counts are independent.
+
+For a source feature and a target feature, ``chi2`` compares the observed
+category co-occurrences :math:`O_{ij}` with the expected counts :math:`E_{ij}`
+under independence. It uses Pearson's statistic and standardizes it by its
+degrees of freedom:
+
+.. math::
+
+   \\chi^2 = \\sum_{i,j} \\frac{(O_{ij} - E_{ij})^2}{E_{ij}},
+   \\qquad k = (r - 1)(c - 1),
+   \\qquad z = \\frac{\\chi^2 - k}{\\sqrt{2k}}.
+
+Here :math:`r` and :math:`c` are the source and target category counts.
+For dialects :math:`a` and :math:`b`, the ``chi2`` score is
+
+.. math::
+
+   C_{a \\to b} = \\frac{1}{n_{\\mathrm{targets}}}
+   \\sum_j \\max_i z(X_{a,i}, Y_{b,j}).
+
+Feature combinations, when useful for reducing sparse observations, must be
+constructed by the caller; this module compares the supplied columns and does
+not construct combinations internally. Taking a maximum can favor inputs
+with more source features, so scores from different source feature counts are
+not directly comparable.
+
+For source category :math:`X` and target category :math:`Y`, ``entropy``
+uses the conditional entropy
+
+.. math::
+
+   H(Y \\mid X) = \\sum_{x,y} P(x,y)\\,[-\\log P(y \\mid x)].
+
+For dialects :math:`a` and :math:`b`, it computes this entropy for each source
+feature :math:`X_{a,i}` and target feature :math:`Y_{b,j}`, takes the minimum
+over source features for each target feature, and sums the minima:
+
+.. math::
+
+   H(Y_b \\mid X_a) = \\sum_j \\min_i H(Y_{b,j} \\mid X_{a,i}).
+
+Lower values indicate less remaining uncertainty. In general,
+:math:`H(Y_b \\mid X_a) \\ne H(Y_a \\mid X_b)`; callers that require a
+symmetric matrix can use :math:`(H + H^T) / 2`.
 """
 
 __author__ = '黄艺华 <lernanto@foxmail.com>'
 
 
-import itertools
 import logging
 import pandas
 import numpy
 import scipy.sparse
-import scipy.cluster.hierarchy
-from sklearn.preprocessing import OneHotEncoder
-from sklearn.impute import SimpleImputer
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.preprocessing import normalize
 import joblib
 
 
-def cross_features(data, column=5):
-    r"""Construct the cross features of all pairwise feature combinations.
+def encode_features(features):
+    """Encode whitespace-separated feature values as sparse binary vectors.
 
     Parameters
     ----------
-    data : numpy.ndarray of str
-        The wide feature table, of shape (n_characters,
-        n_dialects * column); the value of dialect ``d`` and feature
-        ``f`` is at column ``d * column + f``.
-    column : int, default=5
-        The number of features of each dialect.
+    features : numpy.ndarray
+        Two-dimensional string array. Empty strings represent missing values.
 
     Returns
     -------
-    numpy.ndarray of str
-        The cross features, of shape (n_characters, n_dialects,
-        $n_{\mathrm{combinations}}$), where
-        $n_{\mathrm{combinations}} = column \cdot (column - 1) / 2$,
-        and combination ``k`` concatenates the values of the two
-        features of ``itertools.combinations(range(column), 2)[k]``.
+    scipy.sparse.csr_matrix
+        L1-normalized sparse feature vectors. An entirely empty input column
+        is retained as one all-zero column.
+    numpy.ndarray
+        Number of encoded categories in each input column.
 
-    Notes
-    -----
-    The source and the destination tables of a similarity measure are
-    crossed in the same combination order, so that each combination
-    of a source dialect pairs with the same combination of the
-    destination dialect.
+    Raises
+    ------
+    ValueError
+        If the input is not a two-dimensional table with at least one column
+        or contains missing values represented by NaN.
+    TypeError
+        If a feature value is not a string.
     """
 
-    logging.info('constructing cross features ...')
-    features = []
-    for i, j in itertools.combinations(range(column), 2):
-        features.append(
-            data[:, numpy.arange(i, data.shape[1], column)] \
-                + data[:, numpy.arange(j, data.shape[1], column)]
+    features = numpy.asarray(features, dtype=object)
+    if features.ndim != 2 or features.shape[1] == 0:
+        raise ValueError(
+            "features must be a two-dimensional table with at least one column."
         )
+    if pandas.isna(features).any():
+        raise ValueError(
+            "Feature tables must not contain missing values; use empty strings."
+        )
+    if not all(isinstance(value, str) for value in features.flat):
+        raise TypeError("Every feature value must be a string.")
 
-    features = numpy.stack(features, axis=2)
-    logging.info('done. totally {} cross features'.format(features.shape[2]))
-    return features
-
-def encode_features(features):
-    '''特征 one-hot 编码'''
-
-    logging.info('encoding features ...')
-
-    # 为了让编码器正常工作，先补全缺失特征
-    encoder = OneHotEncoder(
-        sparse_output=True,
+    logging.info("encoding features ...")
+    encoder = CountVectorizer(
+        lowercase=False,
+        tokenizer=str.split,
+        token_pattern=None,
+        stop_words=None,
+        binary=True,
         dtype=numpy.float32,
-        handle_unknown='ignore'
     )
-    features = encoder.fit(
-        SimpleImputer(
-            missing_values='',
-            strategy='most_frequent'
-        ).fit_transform(features)
-    ).transform(features)
+    encoded = []
+    categories = []
+    for column in range(features.shape[1]):
+        values = features[:, column].tolist()
+        if not any(value.strip() for value in values):
+            block = scipy.sparse.csr_matrix(
+                (features.shape[0], 1),
+                dtype=numpy.float32,
+            )
+        else:
+            block = encoder.fit_transform(values).tocsr()
+            block = normalize(block, norm="l1", axis=1, copy=False)
+        encoded.append(block)
+        categories.append(block.shape[1])
 
-    categories = numpy.asarray([len(c) for c in encoder.categories_])
-
-    logging.info('done. totally {} features'.format(features.shape[1]))
+    features = scipy.sparse.hstack(encoded, format="csr")
+    categories = numpy.asarray(categories)
+    logging.info("done. totally %s features", features.shape[1])
     return features, categories
 
 def freq2prob(freqs, limits):
@@ -120,6 +178,11 @@ def chi2_block(
     ))
 
     freq = features.T * targets
+    if freq.nnz == 0:
+        return numpy.zeros(
+            (feature_categories.shape[0], target_categories.shape[0]),
+            dtype=numpy.float32,
+        )
     chisq = scipy.sparse.csr_matrix(freq)
     # 利用 CSR 矩阵的内部结构，只计算非0项的期望数
     chisq.data = numpy.square(chisq.data) / target_probs[chisq.indices]
@@ -160,9 +223,10 @@ def chi2_block(
 def chi2(
     src: pandas.DataFrame | numpy.ndarray[str],
     dest: pandas.DataFrame | numpy.ndarray[str] | None = None,
-    feature_num: int = 5,
+    n_features: int = 5,
+    n_targets: int | None = None,
     blocksize: tuple[int, int] = (100, 100),
-    parallel: int = 1
+    parallel: int = 1,
 ) -> pandas.DataFrame | numpy.ndarray[float]:
     r"""
     Compute the chi-square similarities between dialects.
@@ -173,28 +237,31 @@ def chi2(
     read ``y`` by ``dest`` without exception, and vice versa, the two
     dialects differ in phonetic value but agree in phonological
     category, and the statistic scores them as maximally similar.
-    The co-occurrence of the values of one feature combination of
-    ``src`` and of the same combination of ``dest`` feeds the test,
-    and the mean of the standardized chi-square statistics over all
-    pairwise feature combinations scores the similarity of the two
-    dialects.
+    For each target feature, the strongest standardized chi-square
+    association with any source feature is selected. The mean of these
+    maxima over target features scores each source-target dialect pair.
 
     Parameters
     ----------
     src : pandas.DataFrame or numpy.ndarray of str
         The source dialects. A wide DataFrame carries the feature
         values of every dialect in one ``(dialect, feature)`` column
-        group per dialect; a 2-D string array carries them in
-        dialect-major order, the values of dialect ``d`` and feature
-        ``f`` at column ``d * feature_num + f``.
+        group per dialect; feature combinations are preconstructed by the
+        caller. A 2-D string array carries them in dialect-major order, with
+        the value of dialect ``d`` and feature ``f`` at column
+        ``d * n_features + f``.
     dest : pandas.DataFrame, numpy.ndarray of str or None, default=None
         The destination dialects, in the same format as ``src``. When
         ``None``, the similarities of ``src`` with itself are
         computed.
-    feature_num : int, default=5
-        The number of features of each dialect. Only used with array
-        inputs; a DataFrame input infers the number from its column
-        groups.
+    n_features : int, default=5
+        Number of source features per dialect for array inputs. DataFrame
+        inputs infer this count from their column groups.
+    n_targets : int or None, default=None
+        Number of target features per dialect for array inputs. Required when
+        ``dest`` is an array; a DataFrame destination infers this count from
+        its column groups, which take precedence over the given value. If
+        ``dest`` is ``None``, the source is compared with itself.
     blocksize : tuple of int, default=(100, 100)
         The numbers of source and destination dialects per block of
         the blockwise chi-square computation.
@@ -209,131 +276,163 @@ def chi2(
         more similar the dialects. A DataFrame indexed and columned by
         the dialect IDs is returned for DataFrame inputs.
 
+    Raises
+    ------
+    ValueError
+        If an array ``dest`` is supplied without ``n_targets``, if a feature
+        count does not divide its table's columns, or if the tables have
+        different numbers of rows.
+
     Notes
     -----
     The syllable-level co-occurrence frequencies are too sparse to
-    support reliable estimates, so the syllables are split into
-    features and every pairwise feature combination is tested
-    separately: the co-occurrence of the values of one combination of
-    ``src`` and of the same combination of ``dest`` yields one
-    chi-square statistic. The statistic is standardized as
-    $(\chi^2 - \mathrm{dof}) / \sqrt{2 \cdot \mathrm{dof}}$, which
-    approaches the standard normal distribution as the degrees of
-    freedom grow, so the values of the different combinations and
-    dialect pairs stay comparable: the p-values of the strongly
-    correlated dialects underflow to zero, while the standardized
-    values do not.
-    The chi-square test is symmetric in its two inputs, and the score
-    preserves the symmetry: ``src`` and ``dest`` are crossed into the
-    same feature combinations in the same order, and the mean over
-    the combinations is taken.
+    support reliable estimates, so the caller can construct several
+    features from the same characters. Each source feature is compared
+    with each target feature; for every target, the maximum standardized
+    chi-square score over source features is retained, and the target
+    scores are averaged. Selecting a maximum can favor inputs with more
+    source features, so scores from runs with different source feature
+    counts are not directly comparable. Each chi-square statistic is
+    standardized as
+    :math:`(\chi^2 - \mathrm{dof}) / \sqrt{2 \cdot \mathrm{dof}}`,
+    which approaches the standard normal distribution as the degrees of
+    freedom grow, so the values of the different source-target feature
+    pairs and dialect pairs stay comparable: the p-values of the
+    strongly correlated dialects underflow to zero, while the
+    standardized values do not.
+    The score is directional in general: the maximum is taken over the
+    source features for each target feature, so comparing two dialects
+    in one direction is not the transpose of comparing them in the
+    other direction.
     """
 
     if dest is None:
         dest = src
+        n_targets = n_features
 
     if isinstance(src, pandas.DataFrame):
-        # 从传入的 DataFrame 推导方言数和特征数，要求方言按顺序排列，且特征数量和顺序都相同
         index = src.columns.get_level_values(0).drop_duplicates()
         src_num = index.shape[0]
-        feature_num = src.shape[1] // src_num
+        if src_num == 0 or src.shape[1] % src_num:
+            raise ValueError("Source DataFrame columns must form equal groups.")
+        n_features = src.shape[1] // src_num
         src = src.values
     else:
         index = None
-        src_num = src.shape[1] // feature_num
+        if n_features <= 0 or src.shape[1] % n_features:
+            raise ValueError(
+                "n_features must be positive and divide the source columns."
+            )
+        src_num = src.shape[1] // n_features
 
     if isinstance(dest, pandas.DataFrame):
         columns = dest.columns.get_level_values(0).drop_duplicates()
         dest_num = columns.shape[0]
+        if dest_num == 0 or dest.shape[1] % dest_num:
+            raise ValueError("Target DataFrame columns must form equal groups.")
+        n_targets = dest.shape[1] // dest_num
         dest = dest.values
     else:
         columns = None
-        dest_num = dest.shape[1] // feature_num
+        if n_targets is None:
+            raise ValueError(
+                "n_targets is required when dest is a NumPy array."
+            )
+        if n_targets <= 0 or dest.shape[1] % n_targets:
+            raise ValueError(
+                "n_targets must be positive and divide the target columns."
+            )
+        dest_num = dest.shape[1] // n_targets
+    if src.shape[0] != dest.shape[0]:
+        raise ValueError("src and dest must have the same number of rows.")
 
     logging.info(
-        f'compute X2 for {src_num} x {dest_num} dialects, '
-        f'characters = {src.shape[0]}, features = {feature_num}, '
-        f'block size = {blocksize}, parallel = {parallel}'
+        f"compute X2 for {src_num} x {dest_num} dialects, "
+        f"characters = {src.shape[0]}, features = {n_features}, "
+        f"targets = {n_targets}, "
+        f"block size = {blocksize}, parallel = {parallel}"
     )
 
-    # 特征交叉
-    if feature_num > 1:
-        features = cross_features(src, feature_num)
-        feature_column = features.shape[2]
-        features = numpy.swapaxes(features, 1, 2).reshape(features.shape[0], -1)
-    else:
-        features = src
-        feature_column = 1
-
-    # 特征 one-hot 编码
+    features = numpy.swapaxes(
+        src.reshape(src.shape[0], src_num, n_features),
+        1,
+        2,
+    ).reshape(src.shape[0], -1)
     features, feature_categories = encode_features(features)
     feature_limits = numpy.concatenate([[0], numpy.cumsum(feature_categories)])
     # 根据特征的出现频率估算概率
     feature_probs = freq2prob(features.sum(axis=0).A.flatten(), feature_limits)
 
-    if dest is None:
-        targets = features
-        target_categories = feature_categories
-        target_limits = feature_limits
-        target_probs = feature_probs
-    else:
-        # 由于卡方统计的对称性，对预测目标做和特征相同处理
-        if feature_num > 1:
-            targets = cross_features(dest, feature_num)
-            targets = numpy.swapaxes(targets, 1, 2).reshape(targets.shape[0], -1)
-        else:
-            targets = dest
-
-        targets, target_categories = encode_features(targets)
-        target_limits = numpy.concatenate([[0], numpy.cumsum(target_categories)])
-        target_probs = freq2prob(targets.sum(axis=0).A.flatten(), target_limits)
+    targets = numpy.swapaxes(
+        dest.reshape(dest.shape[0], dest_num, n_targets),
+        1,
+        2,
+    ).reshape(dest.shape[0], -1)
+    targets, target_categories = encode_features(targets)
+    target_limits = numpy.concatenate([[0], numpy.cumsum(target_categories)])
+    target_probs = freq2prob(targets.sum(axis=0).A.flatten(), target_limits)
 
     # 分块并行计算特征到目标的卡方
     row_block = (src_num + blocksize[0] - 1) // blocksize[0]
     col_block = (dest_num + blocksize[1] - 1) // blocksize[1]
 
     logging.info(
-        f"computing X2 for {feature_column} x {row_block} x "
+        f"computing X2 for {n_features} x {n_targets} x {row_block} x "
         f"{col_block} blocks, block size = {blocksize} ..."
     )
 
     chisq = numpy.zeros((src_num, dest_num), dtype=numpy.float32)
 
     count = 0
-    for i in range(feature_column):
-        feature_base = i * src_num
-        target_base = i * dest_num
-        fc = feature_categories[feature_base:feature_base + src_num]
-        fl = feature_limits[feature_base:feature_base + src_num + 1]
+    for target_feature in range(n_targets):
+        target_base = target_feature * dest_num
         tc = target_categories[target_base:target_base + dest_num]
         tl = target_limits[target_base:target_base + dest_num + 1]
+        best = numpy.full_like(chisq, -numpy.inf)
 
-        gen = joblib.Parallel(n_jobs=parallel)(
-            joblib.delayed(chi2_block)(
-                features[:, fl[j]:fl[min(j + blocksize[0], fl.shape[0] - 1)]],
-                fc[j:j + blocksize[0]],
-                feature_probs[fl[j]:fl[min(j + blocksize[0], fl.shape[0] - 1)]],
-                targets[:, tl[k]:tl[min(k + blocksize[1], tl.shape[0] - 1)]],
-                tc[k:k + blocksize[1]],
-                target_probs[tl[k]:tl[min(k + blocksize[1], tl.shape[0] - 1)]]
-            ) for j in range(0, src_num, blocksize[0]) \
-                for k in range(0, dest_num, blocksize[1])
-        )
+        for source_feature in range(n_features):
+            feature_base = source_feature * src_num
+            fc = feature_categories[feature_base:feature_base + src_num]
+            fl = feature_limits[feature_base:feature_base + src_num + 1]
 
-        for j, ch in enumerate(gen):
-            row = j // col_block * blocksize[0]
-            col = j % col_block * blocksize[1]
-            chisq[row:row + blocksize[0], col:col + blocksize[1]] += ch
+            gen = joblib.Parallel(n_jobs=parallel)(
+                joblib.delayed(chi2_block)(
+                    features[
+                        :, fl[j]:fl[min(j + blocksize[0], fl.shape[0] - 1)]
+                    ],
+                    fc[j:j + blocksize[0]],
+                    feature_probs[
+                        fl[j]:fl[min(j + blocksize[0], fl.shape[0] - 1)]
+                    ],
+                    targets[
+                        :, tl[k]:tl[min(k + blocksize[1], tl.shape[0] - 1)]
+                    ],
+                    tc[k:k + blocksize[1]],
+                    target_probs[
+                        tl[k]:tl[min(k + blocksize[1], tl.shape[0] - 1)]
+                    ]
+                ) for j in range(0, src_num, blocksize[0]) \
+                    for k in range(0, dest_num, blocksize[1])
+            )
 
-            count += 1
-            if count % 10 == 0:
-                logging.info(f'finished {count} blocks')
+            for block_index, scores in enumerate(gen):
+                row = block_index // col_block * blocksize[0]
+                col = block_index % col_block * blocksize[1]
+                row_end = min(row + blocksize[0], src_num)
+                col_end = min(col + blocksize[1], dest_num)
+                best[row:row_end, col:col_end] = numpy.maximum(
+                    best[row:row_end, col:col_end],
+                    scores,
+                )
 
+                count += 1
+                if count % 10 == 0:
+                    logging.info(f'finished {count} blocks')
+
+        chisq += best
         logging.info(f'done. finished {count} blocks')
 
-    # 取多组特征卡方的均值
-    if feature_column > 1:
-        chisq /= feature_column
+    chisq /= n_targets
 
     return chisq if index is None and columns is None \
         else pandas.DataFrame(chisq, index=index, columns=columns)
@@ -407,9 +506,10 @@ def _entropy(
 def entropy(
     src: pandas.DataFrame | numpy.ndarray[str],
     dest: pandas.DataFrame | numpy.ndarray[str] | None = None,
-    feature_num: int = 5,
+    n_features: int = 5,
+    n_targets: int | None = None,
     blocksize: tuple[int, int] = (100, 100),
-    parallel: int = 1
+    parallel: int = 1,
 ) -> pandas.DataFrame | numpy.ndarray[float]:
     r"""
     Compute the conditional entropies between dialects.
@@ -417,10 +517,10 @@ def entropy(
     One dialect predicts another when its phonological categories
     determine those of the other, whatever the actual phonetic values
     are. The conditional entropy
-    $H(s_{dest} \mid s_{src}) = \mathbb{E}[-\log P(s_{dest} \mid s_{src})]$
-    scores this predictive power: the smaller the entropy, the more
+    :math:`H(Y \mid X) = \mathbb{E}[-\log P(Y \mid X)]` scores this
+    predictive power: the smaller the entropy, the more
     similar the dialects. The score is one-directional,
-    $H(s_{dest} \mid s_{src}) \ne H(s_{src} \mid s_{dest})$, and its
+    :math:`H(Y \mid X) \ne H(X \mid Y)`, and its
     symmetrization, when desired, is up to the caller.
 
     Parameters
@@ -428,17 +528,21 @@ def entropy(
     src : pandas.DataFrame or numpy.ndarray of str
         The source dialects. A wide DataFrame carries the feature
         values of every dialect in one ``(dialect, feature)`` column
-        group per dialect; a 2-D string array carries them in
-        dialect-major order, the values of dialect ``d`` and feature
-        ``f`` at column ``d * feature_num + f``.
+        group per dialect; these features are preconstructed by the caller.
+        A 2-D string array carries them in dialect-major order, with the value
+        of dialect ``d`` and feature ``f`` at column ``d * n_features + f``.
     dest : pandas.DataFrame, numpy.ndarray of str or None, default=None
         The destination dialects, in the same format as ``src``. When
         ``None``, the similarities of ``src`` with itself are
         computed.
-    feature_num : int, default=5
-        The number of features of each dialect. Only used with array
-        inputs; a DataFrame input infers the number from its column
-        groups.
+    n_features : int, default=5
+        Number of source features per dialect for array inputs. DataFrame
+        inputs infer this count from their column groups.
+    n_targets : int or None, default=None
+        Number of target features per dialect for array inputs. Required when
+        ``dest`` is an array; a DataFrame destination infers this count from
+        its column groups, which take precedence over the given value. If
+        ``dest`` is ``None``, the source is compared with itself.
     blocksize : tuple of int, default=(100, 100)
         The numbers of source and destination dialects per block of
         the blockwise entropy computation.
@@ -453,60 +557,82 @@ def entropy(
         more similar the dialects. A DataFrame indexed and columned by
         the dialect IDs is returned for DataFrame inputs.
 
+    Raises
+    ------
+    ValueError
+        If an array ``dest`` is supplied without ``n_targets``, if a feature
+        count does not divide its table's columns, or if the tables have
+        different numbers of rows.
+
     Notes
     -----
-    The syllable-level estimate of $P(s_{dest} \mid s_{src})$ is too
-    sparse to support reliable estimates, so the syllables are split
-    into features and the destination features are predicted
-    separately.
-    For each destination feature, the source feature combinations
-    serve as the conditions: the destination initial, for example,
-    may fail to be predicted by the source initial alone while the
-    initial and the tone together do, as when the mergers of the
-    source initials are split by the tone categories. The conditional
-    entropy of each destination feature takes the minimum over all
-    the source feature combinations, since a combination not
-    containing the same feature of the source may predict the
-    destination feature better, and the entropies of the destination
-    features are summed into the score of the dialect pair.
+    The syllable-level estimate of :math:`P(Y \mid X)` is too sparse to
+    support reliable estimates, so the caller can construct several
+    features from the same characters, e.g. a feature combining the
+    initial and the tone. Each destination feature is predicted from
+    every source feature: the destination initial, for example, may fail
+    to be predicted by the source initial alone while the source initial
+    and tone together do, as when the mergers of the source initials are
+    split by the tone categories. The conditional entropy of each
+    destination feature takes the minimum over all the source features,
+    since a source feature not corresponding to the destination feature
+    may predict it better, and the entropies of the destination features
+    are summed into the score of the dialect pair.
+    The score is directional: the minimum is taken over the source
+    features for each destination feature, so comparing two dialects in
+    one direction is not the transpose of comparing them in the other
+    direction.
     """
 
     if dest is None:
         dest = src
+        n_targets = n_features
 
     if isinstance(src, pandas.DataFrame):
         index = src.columns.get_level_values(0).drop_duplicates()
         src_num = index.shape[0]
-        feature_num = src.shape[1] // src_num
+        if src_num == 0 or src.shape[1] % src_num:
+            raise ValueError("Source DataFrame columns must form equal groups.")
+        n_features = src.shape[1] // src_num
         src = src.values
     else:
         index = None
-        src_num = src.shape[1] // feature_num
+        if n_features <= 0 or src.shape[1] % n_features:
+            raise ValueError(
+                "n_features must be positive and divide the source columns."
+            )
+        src_num = src.shape[1] // n_features
 
     if isinstance(dest, pandas.DataFrame):
         columns = dest.columns.get_level_values(0).drop_duplicates()
         dest_num = columns.shape[0]
+        if dest_num == 0 or dest.shape[1] % dest_num:
+            raise ValueError("Target DataFrame columns must form equal groups.")
+        n_targets = dest.shape[1] // dest_num
         dest = dest.values
     else:
         columns = None
-        dest_num = dest.shape[1] // feature_num
+        if n_targets is None:
+            raise ValueError(
+                "n_targets is required when dest is a NumPy array."
+            )
+        if n_targets <= 0 or dest.shape[1] % n_targets:
+            raise ValueError(
+                "n_targets must be positive and divide the target columns."
+            )
+        dest_num = dest.shape[1] // n_targets
+    if src.shape[0] != dest.shape[0]:
+        raise ValueError("src and dest must have the same number of rows.")
 
     logging.info(
-        f'compute conditional entropy for {src_num} sources '
-        f'{dest_num} destinations, characters = {src.shape[0]}, '
-        f'features = {feature_num}, block size = {blocksize}, parallel = {parallel}'
+        f"compute conditional entropy for {src_num} sources "
+        f"{dest_num} destinations, characters = {src.shape[0]}, "
+        f"features = {n_features}, targets = {n_targets}, "
+        f"block size = {blocksize}, parallel = {parallel}"
     )
 
-    # 特征交叉
-    if feature_num > 1:
-        features = cross_features(src, feature_num)
-        feature_column = features.shape[2]
-        features = features.reshape(features.shape[0], -1)
-    else:
-        features = src
-        feature_column = 1
-
-    # 特征 one-hot 编码
+    features = src
+    # Encode the preconstructed source feature combinations.
     features, feature_categories = encode_features(features)
     feature_limits = numpy.concatenate([[0], numpy.cumsum(feature_categories)])
 
@@ -523,16 +649,8 @@ def entropy(
         f'block size = {blocksize} ...'
     )
 
-    # compute the joint entropy block by block, optionally in
-    # parallel; the block indices run over the boundaries of the
-    # encoded features, so the loop bounds are the numbers of the
-    # encoded feature columns, not the columns of the raw string
-    # table: the source features are crossed into feature_column
-    # combinations per dialect before encoding, giving
-    # src_num * feature_column of them, while src.shape[1] only
-    # counts src_num * feature_num
-    feature_block = blocksize[0] * feature_column
-    target_block = blocksize[1] * feature_num
+    feature_block = blocksize[0] * n_features
+    target_block = blocksize[1] * n_targets
     gen = joblib.Parallel(n_jobs=parallel)(
         joblib.delayed(_entropy)(
             features[:, feature_limits[i]:feature_limits[min(
@@ -565,9 +683,9 @@ def entropy(
             numpy.min(
                 e.reshape(
                     min(blocksize[0], ent.shape[0] - row),
-                    feature_column,
+                    n_features,
                     min(blocksize[1], ent.shape[1] - col),
-                    feature_num
+                    n_targets
                 ),
                 axis=1
             ),
