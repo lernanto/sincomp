@@ -82,6 +82,7 @@ class TestDialectDistancesCli(unittest.TestCase):
         ):
             self.assertEqual(
                 dialect_distances_cli.main([
+                    "--min-coverage", "-0.5",
                     "-o", output,
                     os.path.join(mock_dataset_dir, "custom_dataset1"),
                 ]),
@@ -167,6 +168,179 @@ class TestDialectDistancesCli(unittest.TestCase):
         # the character 0107 is not recorded by the dialect 08533
         self.assertEqual(source.loc["0107", ("08533", "initial_tone")], "")
 
+    def test_coverage_filters_characters_by_distinct_dialects(self):
+        # the character 0107 is recorded by one dialect only, so it
+        # does not meet a coverage of 0.75
+        output = os.path.join(mock_cache_dir, "similarity", "coverage.csv")
+        for threshold, expected in (("0.1", True), ("0.75", False)):
+            with self.subTest(threshold=threshold):
+                captured = {}
+                with mock.patch.object(
+                    dialect_distances_cli,
+                    "conditional_entropy",
+                    side_effect=self._capture_entropy(captured),
+                ):
+                    self.assertEqual(
+                        dialect_distances_cli.main([
+                            "--min-coverage", threshold,
+                            "-o", output,
+                            os.path.join(mock_dataset_dir, "custom_dataset1"),
+                        ]),
+                        0,
+                    )
+                characters = captured["source"].index.tolist()
+                self.assertEqual("0107" in characters, expected)
+
+    def test_nonpositive_minimum_coverage_disables_filtering(self):
+        # a coverage of zero or less keeps every character, including
+        # the ones recorded by a single dialect
+        output = os.path.join(mock_cache_dir, "similarity", "nocoverage.csv")
+        characters = []
+        for threshold in ("0", "-0.5"):
+            with self.subTest(threshold=threshold):
+                captured = {}
+                with mock.patch.object(
+                    dialect_distances_cli,
+                    "conditional_entropy",
+                    side_effect=self._capture_entropy(captured),
+                ):
+                    self.assertEqual(
+                        dialect_distances_cli.main([
+                            "--min-coverage", threshold,
+                            "-o", output,
+                            os.path.join(mock_dataset_dir, "custom_dataset1"),
+                        ]),
+                        0,
+                    )
+                characters.append(captured["source"].index.tolist())
+        self.assertIn("0107", characters[0])
+        self.assertListEqual(characters[0], characters[1])
+
+    def test_minimum_coverage_option(self):
+        args = dialect_distances_cli.build_parser().parse_args(
+            ["--min-coverage", "0.4"]
+        )
+        self.assertEqual(args.min_coverage, 0.4)
+
+    def test_jobs_option_is_forwarded(self):
+        # the number of parallel jobs defaults to zero, and values of
+        # zero or below run sequentially, while positive values are
+        # passed through to the conditional entropy computation
+        args = dialect_distances_cli.build_parser().parse_args([])
+        self.assertEqual(args.jobs, 0)
+        args = dialect_distances_cli.build_parser().parse_args(
+            ["--jobs", "2"]
+        )
+        self.assertEqual(args.jobs, 2)
+
+        output = os.path.join(mock_cache_dir, "similarity", "jobs.csv")
+        forwarded = {}
+
+        def stub(source, target, **kwargs):
+            forwarded["n_jobs"] = kwargs.get("n_jobs")
+            dialects = source.columns.get_level_values(0).unique()
+            return pandas.DataFrame(
+                numpy.zeros((len(dialects), len(dialects))),
+                index=dialects,
+                columns=dialects,
+            )
+
+        for threshold, expected in (
+            (None, None), ("-1", None), ("2", 2),
+        ):
+            argv = [] if threshold is None else ["--jobs", threshold]
+            with self.subTest(jobs=threshold):
+                with mock.patch.object(
+                    dialect_distances_cli,
+                    "conditional_entropy",
+                    side_effect=stub,
+                ):
+                    self.assertEqual(
+                        dialect_distances_cli.main([
+                            *argv,
+                            "-o", output,
+                            os.path.join(
+                                mock_dataset_dir, "custom_dataset1"
+                            ),
+                        ]),
+                        0,
+                    )
+                self.assertEqual(forwarded["n_jobs"], expected)
+
+    def test_nonfinite_minimum_coverage_is_rejected(self):
+        # a coverage that is not a finite number is rejected
+        for value in ("nan", "inf", "-inf"):
+            with self.subTest(value=value):
+                with self.assertRaises(SystemExit):
+                    dialect_distances_cli.main([
+                        "--min-coverage", value,
+                        os.path.join(mock_dataset_dir, "custom_dataset1"),
+                    ])
+
+    def test_minimum_coverage_above_one_counts_dialects(self):
+        # a coverage above one is the required number of dialects:
+        # two dialects keep every character except 0107, which is
+        # recorded by one dialect only, and three dialects keep none
+        output = os.path.join(mock_cache_dir, "similarity", "count.csv")
+        with self.subTest(threshold="2"):
+            captured = {}
+            with mock.patch.object(
+                dialect_distances_cli,
+                "conditional_entropy",
+                side_effect=self._capture_entropy(captured),
+            ):
+                self.assertEqual(
+                    dialect_distances_cli.main([
+                        "--min-coverage", "2",
+                        "-o", output,
+                        os.path.join(mock_dataset_dir, "custom_dataset1"),
+                    ]),
+                    0,
+                )
+            self.assertListEqual(
+                captured["source"].index.tolist(),
+                [
+                    "0024", "0028", "0046", "0054", "0059", "0108", "0163",
+                    "0212", "0346", "0454", "0517", "0520", "0538", "0563",
+                    "0765", "0819", "0860", "0913", "0947", "0981",
+                ],
+            )
+        with self.subTest(threshold="3"):
+            with self.assertRaises(ValueError):
+                dialect_distances_cli.main([
+                    "--min-coverage", "3",
+                    os.path.join(mock_dataset_dir, "custom_dataset1"),
+                ])
+
+    def test_minimum_coverage_of_one_keeps_complete_characters(self):
+        # a coverage of one keeps only the characters recorded by every
+        # dialect of the dataset: every mock character except 0107,
+        # which is recorded by one dialect only
+        output = os.path.join(mock_cache_dir, "similarity", "complete.csv")
+        captured = {}
+        with mock.patch.object(
+            dialect_distances_cli,
+            "conditional_entropy",
+            side_effect=self._capture_entropy(captured),
+        ):
+            self.assertEqual(
+                dialect_distances_cli.main([
+                    "--min-coverage", "1",
+                    "-o", output,
+                    os.path.join(mock_dataset_dir, "custom_dataset1"),
+                ]),
+                0,
+            )
+
+        self.assertListEqual(
+            captured["source"].index.tolist(),
+            [
+                "0024", "0028", "0046", "0054", "0059", "0108", "0163",
+                "0212", "0346", "0454", "0517", "0520", "0538", "0563",
+                "0765", "0819", "0860", "0913", "0947", "0981",
+            ],
+        )
+
     def _capture_entropy(self, captured):
         """Return a stub recording the wide tables it receives.
 
@@ -244,6 +418,30 @@ class TestDialectDistancesCli(unittest.TestCase):
         self.assertEqual(len(pairs), 10)
         features = captured["target"].columns.get_level_values(1).unique()
         self.assertEqual(len(features), 5)
+
+    def test_minimum_coverage_filters_characters(self):
+        # a higher minimum coverage retains fewer characters
+        output = os.path.join(mock_cache_dir, "similarity", "coverage.csv")
+        counts = {}
+        for threshold in ("0", "0.9"):
+            captured = {}
+            with mock.patch.object(
+                dialect_distances_cli,
+                "conditional_entropy",
+                side_effect=self._capture_entropy(captured),
+            ):
+                self.assertEqual(
+                    dialect_distances_cli.main([
+                        "--min-coverage", threshold,
+                        "-o", output,
+                        os.path.join(mock_dataset_dir, "custom_dataset1"),
+                    ]),
+                    0,
+                )
+            counts[threshold] = len(captured["source"].index)
+
+        self.assertGreater(counts["0"], 0)
+        self.assertLessEqual(counts["0.9"], counts["0"])
 
     def test_output_matrix_is_symmetric(self):
         # the written matrix averages the directional result with its

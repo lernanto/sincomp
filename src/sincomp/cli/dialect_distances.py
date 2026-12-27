@@ -65,6 +65,27 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--jobs",
+        type=int,
+        default=0,
+        help=(
+            "Number of parallel jobs for computing the conditional "
+            "entropies (default: 0; a value of 0 or below runs "
+            "without parallelism)."
+        ),
+    )
+    parser.add_argument(
+        "--min-coverage",
+        type=float,
+        default=0.1,
+        help=(
+            "Minimum coverage of the dialects required to keep a character "
+            "(default: 0.1; a value in (0, 1] is the required fraction of "
+            "the dialects, a larger value the required number of dialects, "
+            "and a value of 0 or below disables the filtering)."
+        ),
+    )
+    parser.add_argument(
         "-o",
         "--output",
         help="输出路径，单个结果时为文件名，否则为输出目录",
@@ -83,6 +104,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if not numpy.isfinite(args.min_coverage):
+        parser.error("--min-coverage must be finite.")
     if len(args.features) < 2:
         parser.error("At least two features are required.")
     if len(set(args.features)) != len(args.features):
@@ -98,6 +121,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         data = dataset[["cid", "did", *args.features]]
         if data["did"].nunique() == 0:
             raise ValueError(f"Dataset {name!r} contains no dialect records.")
+
+        # keep the characters recorded by enough of the dialects: a
+        # minimum coverage in (0, 1] is the required fraction of the
+        # dialects, a larger value the required number of dialects,
+        # and a non-positive value keeps every character
+        if args.min_coverage > 0:
+            counts = data.groupby("cid")["did"].transform("nunique")
+            if args.min_coverage <= 1:
+                dialect_count = data["did"].nunique()
+                counts = counts / dialect_count
+            data = data.loc[counts >= args.min_coverage]
+        if data.empty:
+            raise ValueError(
+                f"No characters in dataset {name!r} meet the minimum coverage."
+            )
 
         characters = data["cid"].drop_duplicates()
         dialects = data["did"].drop_duplicates()
@@ -138,7 +176,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{name} dialects -> {output}"
         )
         os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-        result = conditional_entropy(source, target, n_jobs=4)
+        result = conditional_entropy(
+            source,
+            target,
+            n_jobs=args.jobs if args.jobs > 0 else None,
+        )
 
         # every destination column is normalized by the destination
         # dialect's conditional entropy of predicting itself, so a

@@ -52,11 +52,16 @@ sincomp dataset list
 sincomp dialect-distances MCPDict
 ```
 
-The dialect-distances command accepts `--features` to select the raw
-pronunciation columns the distances are computed from:
+The dialect-distances command accepts `--features` to select raw pronunciation
+columns, `--min-coverage` to filter characters by the distinct dialects
+with a record, and `--jobs` to set the number of parallel jobs. The
+minimum coverage defaults to `0.1`; a value in `(0, 1]`
+is the required fraction of the dialects, where `1` keeps only the
+characters recorded by every dialect, a larger value is the required
+number of dialects, and a value of `0` or below disables the filtering:
 
 ```shell
-sincomp dialect-distances --features initial tone MCPDict
+sincomp dialect-distances --features initial tone --min-coverage 0.25 MCPDict
 ```
 
 Each command provides its own help. Use `--help` to see available
