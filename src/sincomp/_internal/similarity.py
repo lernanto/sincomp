@@ -19,6 +19,13 @@ measures directional conditional entropy: for each target feature it chooses
 the source feature with the lowest conditional entropy, then sums those
 minima over target features. Source and target feature counts are independent.
 
+Observations enter the measures only through the co-occurrences of non-empty
+values. A source feature without any observed value, or one that never
+co-occurs with a destination feature, yields NaN scores for the dialect pairs
+it cannot judge; the aggregations skip these unknown scores, and a dialect
+pair whose every source feature is unknown is NaN. A destination feature
+without any value contributes 0 to the score.
+
 For a source feature and a target feature, ``chi2`` compares the observed
 category co-occurrences :math:`O_{ij}` with the expected counts :math:`E_{ij}`
 under independence. It uses Pearson's statistic and standardizes it by its
@@ -143,13 +150,36 @@ def encode_features(features):
     return features, categories
 
 def freq2prob(freqs, limits):
-    '''根据出现频次估算概率'''
+    """Estimate the probabilities of the categories from their frequencies.
 
-    return numpy.concatenate(
-        [freqs[limits[i]:limits[i + 1]] \
-            / numpy.sum(freqs[limits[i]:limits[i + 1]]) \
-            for i in range(limits.shape[0] - 1)]
-    )
+    Parameters
+    ----------
+    freqs : numpy.ndarray
+        The frequencies of the categories, concatenated in the order of
+        the category groups.
+    limits : numpy.ndarray
+        The boundaries of the category groups: ``limits[i]`` is the index
+        of the first category of the ``i``-th group and ``limits[i + 1]``
+        the index of the first category of the next group.
+
+    Returns
+    -------
+    numpy.ndarray
+        The probability of each category within its group. The
+        probabilities of a group without any observation are all zero,
+        so that a group without observations does not introduce
+        undefined values into the computations.
+    """
+
+    probs = []
+    for i in range(limits.shape[0] - 1):
+        group = freqs[limits[i]:limits[i + 1]]
+        total = numpy.sum(group)
+        if total == 0:
+            probs.append(numpy.zeros(group.shape[0], dtype=group.dtype))
+        else:
+            probs.append(group / total)
+    return numpy.concatenate(probs)
 
 def chi2_block(
     features,
@@ -178,13 +208,10 @@ def chi2_block(
     ))
 
     freq = features.T * targets
-    if freq.nnz == 0:
-        return numpy.zeros(
-            (feature_categories.shape[0], target_categories.shape[0]),
-            dtype=numpy.float32,
-        )
     chisq = scipy.sparse.csr_matrix(freq)
-    # 利用 CSR 矩阵的内部结构，只计算非0项的期望数
+    # compute the expected counts of the nonzero terms in place in the
+    # CSR structure; a nonzero co-occurrence implies an observed target
+    # value with a positive probability, so the division is safe
     chisq.data = numpy.square(chisq.data) / target_probs[chisq.indices]
 
     # 按列归并目标取值
@@ -198,7 +225,14 @@ def chi2_block(
         axis=1
     ) for i in range(target_limits.shape[0] - 1)]).A
 
-    chisq /= feature_probs[:, None]
+    # categories with zero probability are unobserved; their terms are
+    # undefined and recorded as NaN
+    chisq = numpy.divide(
+        chisq,
+        feature_probs[:, None],
+        out=numpy.full(chisq.shape, numpy.nan, dtype=chisq.dtype),
+        where=feature_probs[:, None] != 0,
+    )
 
     # 按行归并特征取值
     feature_limits = numpy.concatenate([[0], numpy.cumsum(feature_categories)])
@@ -211,14 +245,36 @@ def chi2_block(
         axis=0
     ) for i in range(feature_limits.shape[0] - 1)])
 
-    # 得到真正的卡方值
-    chisq = chisq / freq - freq
+    # obtain the chi-square values; pairs without any co-occurrence are
+    # undefined and recorded as NaN
+    chisq = numpy.divide(
+        chisq,
+        freq,
+        out=numpy.full(freq.shape, numpy.nan, dtype=chisq.dtype),
+        where=freq != 0,
+    ) - freq
 
     # 计算自由度
     dof = numpy.outer(feature_categories - 1, target_categories - 1) \
         .astype(numpy.float32)
-    # 标准化卡方值使之接近标准正态分布
-    return (chisq - dof) / numpy.sqrt(2 * dof)
+    # standardize the chi-square values toward the standard normal
+    # distribution; a zero degrees of freedom (a feature with a single
+    # value) makes the standardization undefined, recorded as NaN
+    chisq = numpy.divide(
+        chisq - dof,
+        numpy.sqrt(2 * dof),
+        out=numpy.full(dof.shape, numpy.nan, dtype=chisq.dtype),
+        where=dof > 0,
+    )
+
+    # a destination dialect without any value of the feature has
+    # nothing to predict; its contribution is 0
+    target_marginal = numpy.asarray(targets.sum(axis=0)).ravel()
+    target_totals = numpy.stack([numpy.sum(
+        target_marginal[target_limits[i]:target_limits[i + 1]]
+    ) for i in range(target_limits.shape[0] - 1)])
+    chisq[:, target_totals == 0] = 0
+    return chisq
 
 def chi2(
     src: pandas.DataFrame | numpy.ndarray[str],
@@ -304,6 +360,14 @@ def chi2(
     source features for each target feature, so comparing two dialects
     in one direction is not the transpose of comparing them in the
     other direction.
+
+    Pairs without enough observations score NaN: the standardized
+    statistic is undefined when a feature has no observed value, when
+    the two features never co-occur, or when a feature takes a single
+    value so that the degrees of freedom vanish. The maxima skip these
+    unknown scores, and a pair whose every source feature is unknown
+    scores NaN. A destination feature without any value contributes 0
+    to the mean.
     """
 
     if dest is None:
@@ -388,7 +452,10 @@ def chi2(
         target_base = target_feature * dest_num
         tc = target_categories[target_base:target_base + dest_num]
         tl = target_limits[target_base:target_base + dest_num + 1]
-        best = numpy.full_like(chisq, -numpy.inf)
+        # the running maximum score of each dialect pair over the
+        # source features of this target feature; initialized to NaN
+        # so that unknown blocks can be skipped by fmax below
+        best = numpy.full_like(chisq, numpy.nan)
 
         for source_feature in range(n_features):
             feature_base = source_feature * src_num
@@ -420,7 +487,10 @@ def chi2(
                 col = block_index % col_block * blocksize[1]
                 row_end = min(row + blocksize[0], src_num)
                 col_end = min(col + blocksize[1], dest_num)
-                best[row:row_end, col:col_end] = numpy.maximum(
+                # fmax skips NaN: an unknown source feature does not
+                # take part in the maximum, and a dialect pair whose
+                # every source feature is unknown stays NaN
+                best[row:row_end, col:col_end] = numpy.fmax(
                     best[row:row_end, col:col_end],
                     scores,
                 )
@@ -429,6 +499,8 @@ def chi2(
                 if count % 10 == 0:
                     logging.info(f'finished {count} blocks')
 
+        # accumulate the maxima of the target features; the final score
+        # of a dialect pair is their mean over the target features
         chisq += best
         logging.info(f'done. finished {count} blocks')
 
@@ -495,9 +567,27 @@ def _entropy(
         axis=0
     ) for i in range(feature_limits.shape[0] - 1)])
 
-    # 频次对数除以样本总频次，得到真正的条件熵
-    entropy /= freq
-    invalid = numpy.count_nonzero(~(numpy.isfinite(entropy) & (entropy >= 0)))
+    # divide the frequency logarithms by the total sample frequency to
+    # obtain the conditional entropies; combinations without any
+    # co-occurrence are undefined and recorded as NaN
+    entropy = numpy.divide(
+        entropy,
+        freq,
+        out=numpy.full(freq.shape, numpy.nan, dtype=entropy.dtype),
+        where=freq != 0,
+    )
+
+    # a destination dialect without any value of the feature has
+    # nothing to predict; its conditional entropy is 0
+    target_marginal = numpy.asarray(targets.sum(axis=0)).ravel()
+    target_totals = numpy.stack([numpy.sum(
+        target_marginal[target_limits[i]:target_limits[i + 1]]
+    ) for i in range(target_limits.shape[0] - 1)])
+    entropy[:, target_totals == 0] = 0
+
+    # NaN is the documented result of pairs without any observation;
+    # only negative or infinite entropies indicate a real anomaly
+    invalid = numpy.count_nonzero(~(numpy.isnan(entropy) | (entropy >= 0)))
     if invalid > 0:
         logging.warning(f'{invalid}/{entropy.size} invalid conditional entropy')
 
@@ -582,6 +672,13 @@ def entropy(
     features for each destination feature, so comparing two dialects in
     one direction is not the transpose of comparing them in the other
     direction.
+
+    Pairs without any co-occurring observation score NaN: the conditional
+    entropy is undefined when the source and the destination features
+    never co-occur. The minima skip these unknown scores, and a dialect
+    pair whose every source feature is unknown for a destination feature
+    scores NaN. A destination feature without any value contributes 0 to
+    the sum.
     """
 
     if dest is None:
@@ -680,7 +777,7 @@ def entropy(
         # combinations, then the entropies are summed over the
         # destination features
         ent[row:row + blocksize[0], col:col + blocksize[1]] = numpy.sum(
-            numpy.min(
+            numpy.nanmin(
                 e.reshape(
                     min(blocksize[0], ent.shape[0] - row),
                     n_features,

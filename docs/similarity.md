@@ -18,6 +18,13 @@ Multiple values in one cell are separated by spaces, for example
 Each feature block is binary-vectorized and L1-normalized. Duplicate tokens
 within one cell therefore count only once.
 
+Scores of dialect pairs without enough observations are NaN: a pair whose
+features never co-occur cannot be scored, and neither can a feature that
+takes a single value in the chi-square measure. The per-feature maxima and
+minima skip these unknown scores; a dialect pair whose every source feature
+is unknown scores NaN. A destination feature without any value contributes
+0 to both measures.
+
 ## Directional measures
 
 In the example below, the crossed features of the source dialects are
