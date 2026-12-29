@@ -105,6 +105,7 @@ Report findings with file and line references, ordered by importance. Separate r
 - Use Conventional Commit messages in the format `<type>(<scope>): <imperative description>`, for example `feat(impute): add sklearn compatible imputation estimators`.
 - Common types include `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `build`, and `chore`. Use the affected module or feature as the scope.
 - Keep the commit subject short and accurate. Unless the change is very small, add a concise list of details after a blank line.
+- Before tagging a release, update the version and the release date in `CITATION.cff` so that the tagged tree carries the release metadata.
 - Do not create commits unless explicitly instructed.
 - Do not push unless explicitly instructed. Even after creating a commit, wait for explicit permission before pushing.
 - Do not use destructive Git commands to overwrite or remove user changes. Confirm the scope before resolving conflicts or cleaning unrelated changes.

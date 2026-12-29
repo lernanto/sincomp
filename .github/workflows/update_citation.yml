@@ -1,0 +1,44 @@
+name: Update citation metadata
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  update-citation:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout default branch
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+
+    - name: Update CITATION.cff
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+        DATE: ${{ github.event.release.published_at }}
+      run: |
+        version="${TAG#v}"
+        date="${DATE%T*}"
+        sed -i "s/^version: .*/version: \"$version\"/" CITATION.cff
+        sed -i "s/^date-released: .*/date-released: \"$date\"/" CITATION.cff
+
+    - name: Commit and push
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: |
+        version="${TAG#v}"
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git add CITATION.cff
+        if git diff --cached --quiet; then
+          echo "CITATION.cff is already up to date"
+        else
+          git commit -m "chore(citation): update version to $version"
+          git push
+        fi
