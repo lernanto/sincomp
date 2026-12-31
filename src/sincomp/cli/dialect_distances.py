@@ -31,18 +31,50 @@ def _pivot(
     dialect, with one column per feature of the dialect.
     """
 
+    # collapse the dialect-character pairs with several samples so the
+    # pivot can take the fast built-in aggregation: the rare duplicated
+    # pairs join their values with a space, the other rows keep the
+    # original strings and share them with the source table; the table
+    # is copied only when such duplicates exist
+    dup = data.duplicated(subset=["cid", "did"], keep=False)
+    if dup.any():
+        data = pandas.concat(
+            [
+                data.loc[~dup],
+                data.loc[dup]
+                .groupby(["cid", "did"], sort=False, as_index=False)[
+                    list(features)
+                ]
+                .agg(lambda values: " ".join(values.dropna().astype(str))),
+            ],
+            ignore_index=True,
+        )
     wide = long_to_wide(
         data,
         index="cid",
         columns="did",
         values=list(features),
-        aggfunc=lambda values: " ".join(values.dropna().astype(str)),
+        aggfunc="first",
+        # fill the missing combinations during construction and keep
+        # the columns whose values are all missing, so the table never
+        # holds NaN and never needs a filling copy
+        fill_value="",
+        dropna=False,
     )
     columns = pandas.MultiIndex.from_product(
         (list(dialects), list(features)),
         names=wide.columns.names,
     )
-    return wide.reindex(index=list(characters), columns=columns).fillna("")
+    characters_index = pandas.Index(list(characters), name=wide.index.name)
+    # the pivot already holds the characters and the dialect-feature
+    # columns in appearance order; a reindex would copy the whole
+    # table, which dominates the memory at thousands of dialects, so
+    # only reindex when the pivot dropped rows or columns
+    if not wide.index.equals(characters_index):
+        wide = wide.reindex(index=list(characters), fill_value="")
+    if not wide.columns.equals(columns):
+        wide = wide.reindex(columns=columns, fill_value="")
+    return wide
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -157,7 +189,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         # the crossed features of the source dialects predict the raw
         # features of the destination dialects
         source = _pivot(data, pair_names, characters, dialects)
+        # release the pair columns before building the target pivot
+        data.drop(columns=pair_names, inplace=True)
         target = _pivot(data, args.features, characters, dialects)
+        del data
 
         if len(args.dataset) > 1:
             output = os.path.join(
