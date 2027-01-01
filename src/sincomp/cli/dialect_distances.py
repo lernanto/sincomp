@@ -15,6 +15,7 @@ import numpy
 import pandas
 
 from .. import datasets
+from .._internal.auxiliary import intern
 from ..metrics import conditional_entropy
 from ..preprocessing import long_to_wide
 
@@ -172,8 +173,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         characters = data["cid"].drop_duplicates()
         dialects = data["did"].drop_duplicates()
 
-        # cross the raw features pairwise
+        # cross the raw features pairwise; the pair values are fresh
+        # strings sharing few distinct values, so they are interned
+        # through one cache shared by all the pair features
         pair_names = []
+        pair_cache = {}
         for first, second in itertools.combinations(args.features, 2):
             pair_name = f"{first}_{second}"
             observed = data[first].notna() & data[second].notna()
@@ -183,7 +187,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 + "_"
                 + data.loc[observed, second].astype(str)
             )
-            data[pair_name] = values
+            data[pair_name] = intern(
+                values.to_numpy(dtype=object), pair_cache
+            )
             pair_names.append(pair_name)
 
         # the crossed features of the source dialects predict the raw
