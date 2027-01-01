@@ -1,8 +1,8 @@
 # SinComp User Guide
 
-SinComp is a Python toolkit for loading, preprocessing, comparing, and
-modeling Chinese dialect pronunciation data. This guide follows the data
-workflow from source records to analyses:
+SinComp is a toolkit for the computational and comparative analysis of
+Chinese dialects. This guide follows the data workflow from source records
+to analyses:
 
 ```text
 datasets -> preprocessing -> similarity / rules / alignment
@@ -29,9 +29,9 @@ datasets -> preprocessing -> similarity / rules / alignment
 | Chapter | Covers |
 | --- | --- |
 | [Concepts and terminology](concepts.md) | Phonetics and phonology, historical linguistics, dialectology, Chinese dialects, IPA, machine learning, and SinComp-specific terminology |
-| [Command-line interface](cli.md) | Main commands, common workflows, and where to find detailed help |
 | [Installation](installation.md) | Base installation, optional dependencies, and cache location |
 | [Getting started](getting-started.md) | A reproducible end-to-end example |
+| [Command-line interface](cli.md) | Main commands, common workflows, and where to find detailed help |
 | [Datasets](datasets.md) | Built-in and custom data sources, formats, and attribution |
 | [Preprocessing](preprocessing.md) | Long-to-wide table conversion and multiple readings |
 | [Similarity](similarity.md) | Chi-square and conditional-entropy dialect similarities |

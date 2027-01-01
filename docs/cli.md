@@ -15,7 +15,7 @@ The human-friendly command groups common dialect-data workflows. Its
 commands are dispatched to the corresponding `sincomp.cli.*` module:
 
 | Human-friendly command | Agent-oriented module | Purpose |
-| --- | --- |
+| --- | --- | --- |
 | `sincomp dataset` | `sincomp.cli.dataset` | List built-in datasets, inspect their dialects, or query pronunciation records. |
 | `sincomp dialect-distances` | `sincomp.cli.dialect_distances` | Calculate pairwise dialect distances. |
 | `sincomp compare` | `sincomp.cli.compare` | Calculate how well dialect data comply with pronunciation rules. |
