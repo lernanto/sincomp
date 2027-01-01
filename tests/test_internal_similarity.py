@@ -52,9 +52,9 @@ class TestSimilarity(unittest.TestCase):
         )
         numpy.testing.assert_allclose(result.to_numpy(), expected, atol=1e-5)
 
-    def test_entropy(self):
+    def test_conditional_entropy(self):
         data = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "tone"]]]
-        result = similarity.entropy(data)
+        result = similarity.conditional_entropy(data)
         expected = numpy.array(
             [
                 [0.126846, 0.485203],
@@ -63,14 +63,14 @@ class TestSimilarity(unittest.TestCase):
         )
         numpy.testing.assert_allclose(result.to_numpy(), expected, atol=1e-5)
 
-    def test_entropy_asymmetric_source_and_destination(self):
+    def test_conditional_entropy_asymmetric_source_and_destination(self):
         # the initial and the final of the source dialects predict the
         # medial, the nucleus and the coda of the destination dialects
         src = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "final"]]]
         dest = self.wide.loc[
             :, pandas.IndexSlice[:, ["medial", "nucleus", "coda"]]
         ]
-        result = similarity.entropy(src, dest)
+        result = similarity.conditional_entropy(src, dest)
         expected = numpy.array(
             [
                 [1.009650, 1.174442],
@@ -113,10 +113,10 @@ class TestSimilarity(unittest.TestCase):
 
     def test_block_and_parallel_results_match(self):
         data = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "tone"]]]
-        whole = similarity.entropy(data, n_features=2)
+        whole = similarity.conditional_entropy(data, n_features=2)
         for blocksize in ((1, 1), (2, 2)):
             numpy.testing.assert_allclose(
-                similarity.entropy(
+                similarity.conditional_entropy(
                     data,
                     n_features=2,
                     blocksize=blocksize,
@@ -126,7 +126,7 @@ class TestSimilarity(unittest.TestCase):
                 atol=1e-6,
             )
         numpy.testing.assert_allclose(
-            similarity.entropy(data, n_features=2, parallel=2),
+            similarity.conditional_entropy(data, n_features=2, n_jobs=2),
             whole,
             rtol=1e-6,
             atol=1e-6,
@@ -139,7 +139,7 @@ class TestSimilarity(unittest.TestCase):
             numpy.zeros((2, 2)),
         )
         numpy.testing.assert_array_equal(
-            similarity.entropy(data, n_features=2),
+            similarity.conditional_entropy(data, n_features=2),
             numpy.zeros((2, 2)),
         )
 
@@ -153,7 +153,7 @@ class TestSimilarity(unittest.TestCase):
             for feat in ("initial", "tone")
         ])
         data[:, 0] = ""
-        for measure in (similarity.chi2, similarity.entropy):
+        for measure in (similarity.chi2, similarity.conditional_entropy):
             with self.subTest(measure=measure.__name__):
                 result = measure(data, n_features=2)
                 self.assertTrue(numpy.isfinite(result).all())
@@ -169,7 +169,7 @@ class TestSimilarity(unittest.TestCase):
         # cannot be scored and yield NaN
         src = numpy.array([["p"], ["t"], [""], [""]], dtype=object)
         dest = numpy.array([[""], [""], ["a"], ["b"]], dtype=object)
-        for measure in (similarity.chi2, similarity.entropy):
+        for measure in (similarity.chi2, similarity.conditional_entropy):
             with self.subTest(measure=measure.__name__):
                 result = measure(src, dest, n_features=1, n_targets=1)
                 self.assertTrue(numpy.isnan(result).all())
@@ -179,7 +179,7 @@ class TestSimilarity(unittest.TestCase):
         # predict and contributes 0
         src = numpy.array([["p"], ["t"], [""], [""]], dtype=object)
         dest = numpy.full((4, 1), "", dtype=object)
-        for measure in (similarity.chi2, similarity.entropy):
+        for measure in (similarity.chi2, similarity.conditional_entropy):
             with self.subTest(measure=measure.__name__):
                 result = measure(src, dest, n_features=1, n_targets=1)
                 numpy.testing.assert_array_equal(result, numpy.zeros((1, 1)))
@@ -190,11 +190,11 @@ class TestSimilarity(unittest.TestCase):
         ].to_numpy(dtype=object).copy()
         data[0, 0] = numpy.nan
         with self.assertRaisesRegex(ValueError, "must not contain missing"):
-            similarity.entropy(data, n_features=2)
+            similarity.conditional_entropy(data, n_features=2)
 
     def test_dataframe_preserves_dialect_labels(self):
         data = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "tone"]]]
-        result = similarity.entropy(data)
+        result = similarity.conditional_entropy(data)
         self.assertListEqual(result.index.tolist(), ["08533", "23C57"])
         self.assertListEqual(
             result.columns.tolist(),
@@ -206,8 +206,8 @@ class TestSimilarity(unittest.TestCase):
         # groups, also when the table is compared with itself
         data = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "tone"]]]
         numpy.testing.assert_allclose(
-            similarity.entropy(data).to_numpy(),
-            similarity.entropy(
+            similarity.conditional_entropy(data).to_numpy(),
+            similarity.conditional_entropy(
                 data.to_numpy(dtype=object), n_features=2,
             ),
         )
@@ -218,7 +218,7 @@ class TestSimilarity(unittest.TestCase):
             :, pandas.IndexSlice[:, ["initial", "tone"]]
         ].to_numpy(dtype=object)
         with self.assertRaisesRegex(ValueError, "n_targets is required"):
-            similarity.entropy(
+            similarity.conditional_entropy(
                 data,
                 data,
                 n_features=2,
@@ -229,7 +229,7 @@ class TestSimilarity(unittest.TestCase):
         # characters
         src = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "tone"]]]
         dest = src.iloc[:-1]
-        for measure in (similarity.chi2, similarity.entropy):
+        for measure in (similarity.chi2, similarity.conditional_entropy):
             with self.subTest(measure=measure.__name__):
                 with self.assertRaisesRegex(
                     ValueError, "same number of rows"
@@ -242,7 +242,7 @@ class TestSimilarity(unittest.TestCase):
         data = self.wide.loc[
             :, pandas.IndexSlice[:, ["initial", "tone"]]
         ].to_numpy(dtype=object)
-        for measure in (similarity.chi2, similarity.entropy):
+        for measure in (similarity.chi2, similarity.conditional_entropy):
             for n_features in (3, 0):
                 with self.subTest(
                     measure=measure.__name__, n_features=n_features
@@ -260,11 +260,11 @@ class TestSimilarity(unittest.TestCase):
         # the column groups of the destination frame decide the target
         # feature count, even when it differs from the given n_targets
         data = self.wide.loc[:, pandas.IndexSlice[:, ["initial", "tone"]]]
-        result = similarity.entropy(data, data, n_targets=1)
+        result = similarity.conditional_entropy(data, data, n_targets=1)
         self.assertEqual(result.shape, (2, 2))
         numpy.testing.assert_allclose(
             result.to_numpy(),
-            similarity.entropy(data, data, n_targets=2).to_numpy(),
+            similarity.conditional_entropy(data, data, n_targets=2).to_numpy(),
         )
 
     def test_source_and_target_feature_counts_are_independent(self):
@@ -276,7 +276,9 @@ class TestSimilarity(unittest.TestCase):
         dest = self.wide.loc[
             :, pandas.IndexSlice[:, ["initial"]]
         ].to_numpy(dtype=object)
-        result = similarity.entropy(src, dest, n_features=2, n_targets=1)
+        result = similarity.conditional_entropy(
+            src, dest, n_features=2, n_targets=1
+        )
         dialects = self.wide.columns.get_level_values(0).nunique()
         self.assertEqual(result.shape, (dialects, dialects))
 

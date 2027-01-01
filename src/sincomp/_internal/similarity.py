@@ -14,8 +14,9 @@ an all-zero row, and NaN is not accepted as a missing-value marker.
 
 ``chi2`` compares every source feature with every target feature. For each
 target feature it retains the largest standardized chi-square score over
-source features, then averages these maxima over target features. ``entropy``
-measures directional conditional entropy: for each target feature it chooses
+source features, then averages these maxima over target features.
+``conditional_entropy`` measures directional conditional entropy: for each
+target feature it chooses
 the source feature with the lowest conditional entropy, then sums those
 minima over target features. Source and target feature counts are independent.
 
@@ -51,8 +52,8 @@ not construct combinations internally. Taking a maximum can favor inputs
 with more source features, so scores from different source feature counts are
 not directly comparable.
 
-For source category :math:`X` and target category :math:`Y`, ``entropy``
-uses the conditional entropy
+For source category :math:`X` and target category :math:`Y`,
+``conditional_entropy`` uses
 
 .. math::
 
@@ -181,40 +182,84 @@ def freq2prob(freqs, limits):
             probs.append(group / total)
     return numpy.concatenate(probs)
 
-def chi2_block(
-    features,
-    feature_categories,
-    feature_probs,
-    targets,
-    target_categories,
-    target_probs
-):
-    '''
-    分块计算卡方.
 
-    x2 = sum((o - e)^2 / e) = sum(o^2 / e) + n
-    其中 e = n * pi * pj，因此 sum(o^2 / e) = sum(o^2 / n / pi / pj)
-    = 1/n sum(1/pi * sum(o^2 / pj))
-    只需要计算求和中观察数 o 非零的项，因此也只需处理对应的概率 pj
-    '''
+def _chi2_block(
+    features: scipy.sparse.csr_matrix,
+    feature_categories: numpy.ndarray[int],
+    feature_probs: numpy.ndarray[float],
+    targets: scipy.sparse.csr_matrix,
+    target_categories: numpy.ndarray[int],
+    target_probs: numpy.ndarray[float],
+) -> numpy.ndarray[float]:
+    r"""Compute the standardized chi-square scores of one block.
 
-    logging.debug('features = {}, feature categories = {} feature probs = {}, targets = {}, target categories = {}, target probs = {}'.format(
-        features,
-        feature_categories,
-        feature_probs,
-        targets,
-        target_categories,
-        target_probs
-    ))
+    The observed category co-occurrences of one block of source
+    features and one block of target features are compared with the
+    expected counts under independence and standardized by the degrees
+    of freedom. The statistic is rewritten so that only the observed
+    co-occurrences enter the sum:
+    :math:`\chi^2 = \sum_{i,j} (o_{ij} - e_{ij})^2 / e_{ij}
+    = \sum_{i,j} o_{ij}^2 / e_{ij} - n` with
+    :math:`e_{ij} = n p_i p_j`, hence
+    :math:`\sum_{i,j} o_{ij}^2 / e_{ij}
+    = \sum_{i,j} o_{ij}^2 / (n p_i p_j)`.
 
-    freq = features.T * targets
-    chisq = scipy.sparse.csr_matrix(freq)
+    Parameters
+    ----------
+    features : scipy.sparse.csr_matrix
+        The L1-normalized category columns of the source dialects of
+        one block, with the categories of each feature consecutive.
+    feature_categories : numpy.ndarray of int
+        The numbers of categories of each source feature of the block.
+    feature_probs : numpy.ndarray of float
+        The relative frequencies of the source categories,
+        concatenated in the order of the features.
+    targets : scipy.sparse.csr_matrix
+        The L1-normalized category columns of the destination dialects
+        of one block, with the categories of each feature consecutive.
+    target_categories : numpy.ndarray of int
+        The numbers of categories of each destination feature of the
+        block.
+    target_probs : numpy.ndarray of float
+        The relative frequencies of the target categories,
+        concatenated in the order of the features.
+
+    Returns
+    -------
+    numpy.ndarray of float
+        The standardized chi-square scores, of shape
+        (n_src_dialects, n_dest_dialects). Pairs without any
+        co-occurrence, with an unobserved category, or with vanishing
+        degrees of freedom score NaN, and destination features without
+        any value contribute 0.
+    """
+
+    logging.debug(
+        f"features = {features}, feature categories = {feature_categories}, "
+        f"feature probs = {feature_probs}, targets = {targets}, "
+        f"target categories = {target_categories}, "
+        f"target probs = {target_probs}"
+    )
+
+    freq = (features.T * targets).tocsc()
+    # clip negative frequencies (abnormal values) to zero in place
+    numpy.maximum(freq.data, 0, out=freq.data)
     # compute the expected counts of the nonzero terms in place in the
-    # CSR structure; a nonzero co-occurrence implies an observed target
-    # value with a positive probability, so the division is safe
-    chisq.data = numpy.square(chisq.data) / target_probs[chisq.indices]
+    # CSC structure; the terms are divided by the probabilities of
+    # their target categories, expanded per element from the columns
+    # they reside in. A nonzero co-occurrence implies an observed
+    # target value with a positive probability, so the division is safe
+    chisq = scipy.sparse.csc_matrix(
+        (
+            numpy.square(freq.data)
+            / numpy.repeat(target_probs, numpy.diff(freq.indptr)),
+            freq.indices,
+            freq.indptr
+        ),
+        shape=freq.shape
+    )
 
-    # 按列归并目标取值
+    # merge the target categories of each destination feature
     target_limits = numpy.concatenate([[0], numpy.cumsum(target_categories)])
     freq = numpy.column_stack([numpy.sum(
         freq[:, target_limits[i]:target_limits[i + 1]],
@@ -234,7 +279,7 @@ def chi2_block(
         where=feature_probs[:, None] != 0,
     )
 
-    # 按行归并特征取值
+    # merge the source categories of each source feature
     feature_limits = numpy.concatenate([[0], numpy.cumsum(feature_categories)])
     freq = numpy.stack([numpy.sum(
         freq[feature_limits[i]:feature_limits[i + 1]],
@@ -254,7 +299,7 @@ def chi2_block(
         where=freq != 0,
     ) - freq
 
-    # 计算自由度
+    # compute the degrees of freedom
     dof = numpy.outer(feature_categories - 1, target_categories - 1) \
         .astype(numpy.float32)
     # standardize the chi-square values toward the standard normal
@@ -276,13 +321,14 @@ def chi2_block(
     chisq[:, target_totals == 0] = 0
     return chisq
 
+
 def chi2(
     src: pandas.DataFrame | numpy.ndarray[str],
     dest: pandas.DataFrame | numpy.ndarray[str] | None = None,
     n_features: int = 5,
     n_targets: int | None = None,
     blocksize: tuple[int, int] = (100, 100),
-    parallel: int = 1,
+    n_jobs: int = 1,
 ) -> pandas.DataFrame | numpy.ndarray[float]:
     r"""
     Compute the chi-square similarities between dialects.
@@ -321,8 +367,9 @@ def chi2(
     blocksize : tuple of int, default=(100, 100)
         The numbers of source and destination dialects per block of
         the blockwise chi-square computation.
-    parallel : int, default=1
-        The number of parallel jobs.
+    n_jobs : int, default=1
+        The number of parallel threads sharing the input matrices; the
+        block kernels release the GIL in their sparse computations.
 
     Returns
     -------
@@ -414,7 +461,7 @@ def chi2(
         f"compute X2 for {src_num} x {dest_num} dialects, "
         f"characters = {src.shape[0]}, features = {n_features}, "
         f"targets = {n_targets}, "
-        f"block size = {blocksize}, parallel = {parallel}"
+        f"block size = {blocksize}, n_jobs = {n_jobs}"
     )
 
     features = numpy.swapaxes(
@@ -424,7 +471,7 @@ def chi2(
     ).reshape(src.shape[0], -1)
     features, feature_categories = encode_features(features)
     feature_limits = numpy.concatenate([[0], numpy.cumsum(feature_categories)])
-    # 根据特征的出现频率估算概率
+    # estimate the category probabilities from their frequencies
     feature_probs = freq2prob(features.sum(axis=0).A.flatten(), feature_limits)
 
     targets = numpy.swapaxes(
@@ -436,7 +483,7 @@ def chi2(
     target_limits = numpy.concatenate([[0], numpy.cumsum(target_categories)])
     target_probs = freq2prob(targets.sum(axis=0).A.flatten(), target_limits)
 
-    # 分块并行计算特征到目标的卡方
+    # compute the chi-square scores of the blocks in parallel
     row_block = (src_num + blocksize[0] - 1) // blocksize[0]
     col_block = (dest_num + blocksize[1] - 1) // blocksize[1]
 
@@ -462,8 +509,10 @@ def chi2(
             fc = feature_categories[feature_base:feature_base + src_num]
             fl = feature_limits[feature_base:feature_base + src_num + 1]
 
-            gen = joblib.Parallel(n_jobs=parallel)(
-                joblib.delayed(chi2_block)(
+            gen = joblib.Parallel(
+                n_jobs=n_jobs, prefer="threads", return_as="generator"
+            )(
+                joblib.delayed(_chi2_block)(
                     features[
                         :, fl[j]:fl[min(j + blocksize[0], fl.shape[0] - 1)]
                     ],
@@ -478,8 +527,8 @@ def chi2(
                     target_probs[
                         tl[k]:tl[min(k + blocksize[1], tl.shape[0] - 1)]
                     ]
-                ) for j in range(0, src_num, blocksize[0]) \
-                    for k in range(0, dest_num, blocksize[1])
+                ) for j in range(0, src_num, blocksize[0])
+                for k in range(0, dest_num, blocksize[1])
             )
 
             for block_index, scores in enumerate(gen):
@@ -497,53 +546,73 @@ def chi2(
 
                 count += 1
                 if count % 10 == 0:
-                    logging.info(f'finished {count} blocks')
+                    logging.info(f"finished {count} blocks")
 
         # accumulate the maxima of the target features; the final score
         # of a dialect pair is their mean over the target features
         chisq += best
-        logging.info(f'done. finished {count} blocks')
+        logging.info(f"done. finished {count} blocks")
 
     chisq /= n_targets
 
     return chisq if index is None and columns is None \
         else pandas.DataFrame(chisq, index=index, columns=columns)
 
-def _entropy(
+
+def _conditional_entropy_block(
     features: scipy.sparse.csr_matrix,
     feature_limits: numpy.ndarray[int],
     targets: scipy.sparse.csr_matrix,
     target_limits: numpy.ndarray[int]
 ) -> numpy.ndarray[float]:
+    r"""Compute the conditional entropies of one block of dialect pairs.
+
+    The conditional entropy of the target feature ``Y`` given the
+    source feature ``X`` is the expectation
+    :math:`H(Y \mid X) = \mathbb{E}[-\log P(Y \mid X)]`. The entropies
+    are computed from the co-occurrence frequencies of the encoded
+    categories without forming the conditional probabilities, using
+    the identity :math:`P(y \mid x)\,(-\log P(y \mid x)) =
+    (f(x, y) \log f(x) - f(x, y) \log f(x, y)) / f(x)` to reduce
+    the computation to sparse sums.
+
+    Parameters
+    ----------
+    features : scipy.sparse.csr_matrix
+        The L1-normalized category columns of the source dialects of
+        one block, with the categories of each feature consecutive.
+    feature_limits : numpy.ndarray of int
+        The boundaries of the source features: ``feature_limits[i]``
+        is the index of the first category of the ``i``-th feature.
+    targets : scipy.sparse.csr_matrix
+        The L1-normalized category columns of the destination dialects
+        of one block, with the categories of each feature consecutive.
+    target_limits : numpy.ndarray of int
+        The boundaries of the destination features.
+
+    Returns
+    -------
+    numpy.ndarray of float
+        The conditional entropies, of shape
+        (n_src_dialects * n_features, n_dest_dialects * n_targets), in
+        dialect-major order. Pairs without any co-occurrence score
+        NaN, and destination features without any value contribute 0.
     """
-    计算稀疏特征矩阵到目标矩阵的条件熵
 
-    Parameters:
-        features: 源方言编码的特征稀疏矩阵
-        feature_limits: 表明特征矩阵中特征边界的数组
-        targets: 目标方言编码的目标稀疏矩阵
-        target_limits: 表明目标矩阵中目标边界的数组
-
-    Returns:
-        entropy: 每个特征到每个目标的条件熵矩阵
-
-    X 到 Y 的条件熵是条件概率 P(Y|X) 的期望 H(Y|X) = E[-log P(Y|X)]。
-    本函数通过构造 X 和 Y 的共现矩阵来计算 H(Y|X)，因为
-    P(Y|X) * -log P(y|x) = f(x, y) / f(x) * -log f(x, y) / f(x)
-    = (f(x, y) * log f(x) - f(x, y) * log f(x, y)) / f(x)
-    不直接计算 P(Y|X)，而是使用稀疏矩阵计算一些中间值来减少计算量。
-    """
-
-    # 计算共现频次及其对数
-    freq = features.T @ targets
-    entropy = scipy.sparse.csc_matrix(freq)
-    entropy.data = numpy.where(
-        entropy.data == 0,
-        0,
-        entropy.data * numpy.log(entropy.data)
+    # the co-occurrence frequencies and their f * log f terms
+    freq = (features.T @ targets).tocsc()
+    # clip negative frequencies to zero in place before taking the
+    # logarithm, then drop the explicit zeros it would leave behind.
+    numpy.maximum(freq.data, 0, out=freq.data)
+    freq.eliminate_zeros()
+    entropy = scipy.sparse.csc_matrix(
+        (freq.data * numpy.log(freq.data), freq.indices, freq.indptr),
+        shape=freq.shape
     )
 
-    # 对共现矩阵的列分组求和，把目标不同取值的频次归并在一起
+    # merge the target categories of each destination feature by
+    # summing the co-occurrence frequencies over the columns of the
+    # feature
     freq = numpy.asarray(numpy.column_stack([numpy.sum(
         freq[:, target_limits[i]:target_limits[i + 1]],
         axis=1
@@ -553,11 +622,13 @@ def _entropy(
         axis=1
     ) for i in range(target_limits.shape[0] - 1)]))
 
-    # 计算特征频次的对数，然后减去共现频次的对数
+    # the logarithms of the merged feature frequencies minus those of
+    # the co-occurrence frequencies
     feature_entropy = numpy.where(freq == 0, 0, freq * numpy.log(freq))
     entropy = feature_entropy - entropy
 
-    # 对共现矩阵的行分组求和，把特征不同取值的频次归并在一起
+    # merge the source categories of each source feature by summing
+    # the rows of the feature
     freq = numpy.stack([numpy.sum(
         freq[feature_limits[i]:feature_limits[i + 1]],
         axis=0
@@ -589,17 +660,18 @@ def _entropy(
     # only negative or infinite entropies indicate a real anomaly
     invalid = numpy.count_nonzero(~(numpy.isnan(entropy) | (entropy >= 0)))
     if invalid > 0:
-        logging.warning(f'{invalid}/{entropy.size} invalid conditional entropy')
+        logging.warning(f"{invalid}/{entropy.size} invalid conditional entropy")
 
     return entropy
 
-def entropy(
+
+def conditional_entropy(
     src: pandas.DataFrame | numpy.ndarray[str],
     dest: pandas.DataFrame | numpy.ndarray[str] | None = None,
     n_features: int = 5,
     n_targets: int | None = None,
     blocksize: tuple[int, int] = (100, 100),
-    parallel: int = 1,
+    n_jobs: int = 1,
 ) -> pandas.DataFrame | numpy.ndarray[float]:
     r"""
     Compute the conditional entropies between dialects.
@@ -636,8 +708,9 @@ def entropy(
     blocksize : tuple of int, default=(100, 100)
         The numbers of source and destination dialects per block of
         the blockwise entropy computation.
-    parallel : int, default=1
-        The number of parallel jobs.
+    n_jobs : int, default=1
+        The number of parallel threads sharing the input matrices; the
+        block kernels release the GIL in their sparse computations.
 
     Returns
     -------
@@ -725,7 +798,7 @@ def entropy(
         f"compute conditional entropy for {src_num} sources "
         f"{dest_num} destinations, characters = {src.shape[0]}, "
         f"features = {n_features}, targets = {n_targets}, "
-        f"block size = {blocksize}, parallel = {parallel}"
+        f"block size = {blocksize}, n_jobs = {n_jobs}"
     )
 
     features = src
@@ -733,23 +806,26 @@ def entropy(
     features, feature_categories = encode_features(features)
     feature_limits = numpy.concatenate([[0], numpy.cumsum(feature_categories)])
 
-    # 预测目标编码
+    # encode the destination features
     targets, target_categories = encode_features(dest)
     target_limits = numpy.concatenate([[0], numpy.cumsum(target_categories)])
 
-    # 计算特征到目标的条件熵
+    # compute the conditional entropies from the source features to the
+    # targets
     row_block = (src_num + blocksize[0] - 1) // blocksize[0]
     col_block = (dest_num + blocksize[1] - 1) // blocksize[1]
 
     logging.info(
-        f'computing conditional entropy for {row_block} x {col_block} blocks, '
-        f'block size = {blocksize} ...'
+        f"computing conditional entropy for {row_block} x {col_block} blocks, "
+        f"block size = {blocksize} ..."
     )
 
     feature_block = blocksize[0] * n_features
     target_block = blocksize[1] * n_targets
-    gen = joblib.Parallel(n_jobs=parallel)(
-        joblib.delayed(_entropy)(
+    gen = joblib.Parallel(
+        n_jobs=n_jobs, prefer="threads", return_as="generator"
+    )(
+        joblib.delayed(_conditional_entropy_block)(
             features[:, feature_limits[i]:feature_limits[min(
                 i + feature_block,
                 feature_limits.shape[0] - 1
@@ -760,8 +836,8 @@ def entropy(
                 target_limits.shape[0] - 1
             )]],
             target_limits[j:j + target_block + 1] - target_limits[j]
-        ) for i in range(0, feature_limits.shape[0] - 1, feature_block) \
-            for j in range(0, target_limits.shape[0] - 1, target_block)
+        ) for i in range(0, feature_limits.shape[0] - 1, feature_block)
+        for j in range(0, target_limits.shape[0] - 1, target_block)
     )
 
     # start from zeros so that a block missed by the loop above shows
@@ -790,9 +866,9 @@ def entropy(
         )
 
         if (i + 1) % 10 == 0:
-            logging.info(f'finished {i + 1} blocks')
+            logging.info(f"finished {i + 1} blocks")
 
-    logging.info(f'done. finished {i + 1} blocks')
+    logging.info(f"done. finished {i + 1} blocks")
     return ent if index is None and columns is None \
         else pandas.DataFrame(ent, index=index, columns=columns)
 
