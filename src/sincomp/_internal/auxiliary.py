@@ -123,6 +123,44 @@ def split_data(
 
         return results
 
+
+def intern(values: numpy.ndarray, cache: dict) -> numpy.ndarray:
+    """
+    Map the distinct strings of an array to shared string objects.
+
+    Equal strings are replaced by one shared object per distinct value
+    held by ``cache``, so the memory holds one string object per
+    distinct value instead of one per cell. Pass one cache for several
+    related arrays to share their strings as well. Missing values and
+    other non-string values pass through unchanged.
+
+    Parameters
+    ----------
+    values : numpy.ndarray
+        The array whose strings to share.
+    cache : dict
+        The cache holding the shared string objects.
+
+    Returns
+    -------
+    numpy.ndarray
+        A new array holding the shared string objects.
+    """
+
+    values = numpy.asarray(values, dtype=object)
+    codes, uniques = pandas.factorize(values)
+    shared = numpy.array(uniques, dtype=object, copy=True)
+    for i, value in enumerate(shared):
+        shared[i] = cache.setdefault(value, value)
+
+    out = numpy.empty(values.shape, dtype=object)
+    valid = codes >= 0
+    out[valid] = shared[codes[valid]]
+    out[~valid] = values[~valid]
+
+    return out
+
+
 def encode(data, dtype=numpy.int32, missing_values='', unknown_value=-1):
     """
     把方言读音编码为整数.

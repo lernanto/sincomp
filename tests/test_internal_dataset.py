@@ -396,6 +396,30 @@ class TestDataset(PatchedTestCase):
 
         self.dataset = dataset.Dataset(make_long())
 
+    def test_intern_columns(self):
+        # equal strings of the view columns share one object across
+        # the dialects
+        data = make_long()[["did", "cid", "character", "pronunciation"]]
+        ds = dataset.Dataset(data)
+        first = ds.get_data("08533")
+        second = ds.get_data("23C57")
+
+        def shared(column, value):
+            self.assertIs(
+                first.loc[first[column] == value, column].iloc[0],
+                second.loc[second[column] == value, column].iloc[0],
+            )
+
+        # the raw columns share their strings through their caches
+        shared("character", "火")
+        shared("cid", "0024")
+        # the segment columns are split from the pronunciation column
+        # and share their strings through the feature cache
+        shared("initial", "ph")
+        shared("tone", "5")
+        # the final column is joined from the interned segments
+        shared("final", "i")
+
     def test_get_data(self):
         # basic fields are in canonical order before dataset-specific
         # columns
@@ -1152,6 +1176,20 @@ class TestFileDataset(PatchedTestCase):
                 "final",
                 "pronunciation"
             ]
+        )
+
+    def test_intern_raw_columns(self):
+        # equal strings of the raw columns share one object across
+        # the dialects
+        first = self.dataset.get_data("08533")
+        second = self.dataset.get_data("23C57")
+        self.assertIs(
+            first["character"].iloc[0], second["character"].iloc[0]
+        )
+        self.assertIs(first["cid"].iloc[0], second["cid"].iloc[0])
+        self.assertIs(
+            first.loc[first["initial"] == "ph", "initial"].iloc[0],
+            second.loc[second["initial"] == "ph", "initial"].iloc[0],
         )
 
     def test_raw_data_drops_records_without_identity_or_features(self):
