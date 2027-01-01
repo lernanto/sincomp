@@ -15,7 +15,10 @@ __author__ = "黄艺华 <lernanto@foxmail.com>"
 import numpy
 import pandas
 
-from ._internal.similarity import chi2, entropy
+from ._internal.similarity import (
+    chi2,
+    conditional_entropy as _conditional_entropy,
+)
 
 
 def chi2_similarity(
@@ -109,7 +112,7 @@ def chi2_similarity(
         dest,
         n_features=n_features,
         n_targets=n_targets,
-        parallel=1 if n_jobs is None else n_jobs,
+        n_jobs=1 if n_jobs is None else n_jobs,
     )
 
 
@@ -255,10 +258,10 @@ def conditional_entropy(
     (2, 2)
     """
 
-    return entropy(
+    return _conditional_entropy(
         src,
         dest,
         n_features=n_features,
         n_targets=n_targets,
-        parallel=1 if n_jobs is None else n_jobs,
+        n_jobs=1 if n_jobs is None else n_jobs,
     )

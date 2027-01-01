@@ -53,7 +53,7 @@ class TestMetrics(unittest.TestCase):
 
         numpy.testing.assert_array_equal(
             forward,
-            similarity.entropy(
+            similarity.conditional_entropy(
                 initial.to_numpy(dtype=object)[:, None],
                 tone.to_numpy(dtype=object)[:, None],
                 n_features=1,
