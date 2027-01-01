@@ -11,7 +11,7 @@ name = "sincomp"
 authors = [
     {name = "黄艺华", email = "lernanto@foxmail.com"},
 ]
-description = "A toolset for computation and comparison of Chinese dialects"
+description = "A toolkit for the computational and comparative analysis of Chinese dialects"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

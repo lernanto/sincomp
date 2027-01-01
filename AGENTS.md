@@ -6,7 +6,7 @@ This file applies to the SinComp repository root and all its subdirectories. Unl
 
 ## Project overview
 
-SinComp is a Python toolkit for processing and comparing Chinese dialect pronunciation data. It supports loading, cleaning, and normalizing dialect datasets; aligning character pronunciations; calculating similarities; comparing rule compliance; statistical plotting; and model training.
+SinComp is a toolkit for the computational and comparative analysis of Chinese dialects. It supports loading, cleaning, and normalizing dialect datasets; aligning character pronunciations; calculating similarities; comparing rule compliance; statistical plotting; and model training.
 
 The main repository structure is:
 
