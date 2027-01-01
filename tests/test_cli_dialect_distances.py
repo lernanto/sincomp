@@ -396,6 +396,43 @@ class TestDialectDistancesCli(unittest.TestCase):
         self.assertEqual(target.shape[1], len(dialects) * 2)
         self.assertListEqual(source.index.tolist(), target.index.tolist())
 
+    def test_interns_pair_feature_strings(self):
+        # equal pair values share one string object in the source
+        # table, holding one object per distinct value instead of one
+        # per cell
+        captured = {}
+        output = os.path.join(mock_cache_dir, "similarity", "interned.csv")
+        with mock.patch.object(
+            dialect_distances_cli,
+            "conditional_entropy",
+            side_effect=self._capture_entropy(captured),
+        ):
+            self.assertEqual(
+                dialect_distances_cli.main([
+                    "--features", "initial", "tone",
+                    "-o", output,
+                    os.path.join(mock_dataset_dir, "custom_dataset1"),
+                ]),
+                0,
+            )
+
+        source = captured["source"]
+        seen = {}
+        cells = 0
+        for column in source.columns:
+            for value in source[column].dropna():
+                # the empty string is a CPython singleton shared by the
+                # pivot fills, exclude it from the sharing check
+                if value == "":
+                    continue
+                cells += 1
+                if value in seen:
+                    self.assertIs(value, seen[value])
+                else:
+                    seen[value] = value
+        # the fixture holds repeated pair values to share
+        self.assertLess(len(seen), cells)
+
     def test_default_features_build_all_pairs(self):
         # the five default raw columns yield ten crossed features
         captured = {}
