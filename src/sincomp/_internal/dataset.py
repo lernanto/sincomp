@@ -33,6 +33,7 @@ import zipfile
 from sklearn.neighbors import KNeighborsClassifier
 
 from . import preprocessing
+from .auxiliary import intern
 
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,13 @@ class Dataset:
         # on demand
         self._view = {}
 
+        # string-sharing caches of the view columns: the cid and
+        # character columns each hold their own cache, the feature
+        # columns share one; other columns are not interned
+        self._cid_cache = {}
+        self._character_cache = {}
+        self._feature_cache = {}
+
         self.name = str(name)
         self.description = description
         self._empty_value = empty_value
@@ -268,6 +276,47 @@ class Dataset:
 
         return data[data[identity].notna()]
 
+    def _intern(self, name: str, column: pandas.Series) -> pandas.Series:
+        """
+        Return the column with its distinct strings mapped to shared
+        string objects.
+
+        Equal strings are replaced by one shared object per distinct
+        value, held by a per-name-group cache of the dataset, so the
+        strings are shared across the columns and dialects of the
+        dataset and the memory holds one string object per distinct
+        value instead of one per cell. The ``cid`` and ``character``
+        columns each use their own cache, the feature columns share
+        one cache, and other columns are returned unchanged. Missing
+        values pass through unchanged.
+
+        Parameters
+        ----------
+        name : str
+            Name of the column.
+        column : pandas.Series
+            The column whose strings to share.
+
+        Returns
+        -------
+        column : pandas.Series
+            The column holding the shared string objects, or the
+            unchanged column when it does not participate in the
+            sharing.
+        """
+
+        if name == "cid":
+            cache = self._cid_cache
+        elif name == "character":
+            cache = self._character_cache
+        elif name in _FEATURE_COLUMNS:
+            cache = self._feature_cache
+        else:
+            return column
+
+        out = intern(column.to_numpy(dtype=object), cache)
+        return pandas.Series(out, index=column.index, name=column.name)
+
     def _get_view(
         self, did: str, col: str | list[str]
     ) -> pandas.Series | pandas.DataFrame:
@@ -320,10 +369,12 @@ class Dataset:
         """
 
         columns = [col] if isinstance(col, str) else list(col)
-        view = self._view.setdefault(
-            did,
-            self._get_raw_data(did).copy(deep=False)
-        )
+        view = self._view.get(did)
+        if view is None:
+            view = self._get_raw_data(did).copy(deep=False)
+            for name in view.columns:
+                view[name] = self._intern(name, view[name])
+            self._view[did] = view
 
         selected = {}
         for name in columns:
@@ -332,11 +383,12 @@ class Dataset:
                     view[name] = did
 
                 elif name == "cid":
-                    view[name] = view["character"]
+                    view[name] = self._intern(name, view["character"])
 
                 elif name == "character":
-                    view[name] = view["cid"].map(
-                        self.characters["character"]
+                    view[name] = self._intern(
+                        name,
+                        view["cid"].map(self.characters["character"])
                     )
 
                 elif name in ("medial", "nucleus", "coda"):
@@ -359,7 +411,9 @@ class Dataset:
                             segments = preprocessing.parse_final(final_values)
                         for part in segments.columns:
                             if part not in view:
-                                view[part] = segments[part]
+                                view[part] = self._intern(
+                                    part, segments[part]
+                                )
 
                     elif "pronunciation" in view:
                         segments = preprocessing.parse_syllable(
@@ -369,7 +423,9 @@ class Dataset:
                             segments = segments.replace("", self._empty_value)
                         for part in segments.columns:
                             if part not in view:
-                                view[part] = segments[part]
+                                view[part] = self._intern(
+                                    part, segments[part]
+                                )
 
                 elif name in ("initial", "tone"):
                     # split from the pronunciation column; the segments
@@ -382,7 +438,9 @@ class Dataset:
                             segments = segments.replace("", self._empty_value)
                         for part in segments.columns:
                             if part not in view:
-                                view[part] = segments[part]
+                                view[part] = self._intern(
+                                    part, segments[part]
+                                )
 
                 elif name == "final":
                     # join the segment columns, split from the
@@ -400,7 +458,9 @@ class Dataset:
                             segments = segments.replace("", self._empty_value)
                         for part in segments.columns:
                             if part not in view:
-                                view[part] = segments[part]
+                                view[part] = self._intern(
+                                    part, segments[part]
+                                )
 
                     if all(
                         part in view
@@ -413,8 +473,10 @@ class Dataset:
                             if self._empty_value else view[part]
                             for part in ("medial", "nucleus", "coda")
                         ]
-                        view[name] = covered[0].str.cat(covered[1:]) \
-                            .rename(name)
+                        view[name] = self._intern(
+                            name,
+                            covered[0].str.cat(covered[1:])
+                        ).rename(name)
 
                 elif name == "pronunciation":
                     # join the initial, final and tone columns; a final
@@ -434,8 +496,10 @@ class Dataset:
                             if self._empty_value else view[part]
                             for part in ("initial", "final", "tone")
                         ]
-                        view[name] = covered[0].str.cat(covered[1:]) \
-                            .rename(name)
+                        view[name] = self._intern(
+                            name,
+                            covered[0].str.cat(covered[1:])
+                        ).rename(name)
 
                 if name not in view and name in _FEATURE_COLUMNS:
                     view[name] = pandas.Series(
