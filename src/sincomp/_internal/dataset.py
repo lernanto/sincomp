@@ -13,6 +13,7 @@
 __author__ = '黄艺华 <lernanto@foxmail.com>'
 
 
+import collections.abc
 import csv
 import functools
 import io
@@ -26,6 +27,7 @@ import pandas
 import retry
 import threading
 import time
+import typing
 import urllib.error
 import urllib.request
 import zipfile
@@ -651,6 +653,263 @@ class Dataset:
         dids = numpy.asarray(self.dialect_ids)
         numpy.random.RandomState(random_state).shuffle(dids)
         return self.select(dids)
+
+    def to_wide(
+        self,
+        index: str = "did",
+        values: str | collections.abc.Sequence[str] | None = None,
+        aggfunc: str | collections.abc.Callable = "join",
+        fill_value: typing.Any = None,
+        sort: bool = True,
+    ) -> pandas.DataFrame:
+        """Pivot the pronunciation data of all dialects into a wide table.
+
+        The data is fetched from the per-dialect views directly, so the
+        long-form table of all dialects is never materialized. Duplicate
+        row-column combinations are collapsed with ``aggfunc`` first,
+        then the remaining unique cells are placed into the wide table
+        with vectorized indexing, which scales better than
+        :func:`sincomp.preprocessing.long_to_wide`. The cid values are
+        assumed to be present, and samples without one cannot be
+        aligned and are dropped.
+
+        Parameters
+        ----------
+        index : str, default="did"
+            Column used for the output row index, either ``"did"`` or
+            ``"cid"``. The other one is used for the output column
+            groups, and the value names fill the second column-index
+            level.
+        values : str, sequence of str or None, default=None
+            View column or columns to pivot, either raw columns or
+            the identity and pronunciation columns derived by
+            :meth:`_get_view`. When ``None``, every view column
+            except ``did`` and ``cid`` is pivoted, enumerated from
+            the first dialect.
+        aggfunc : str or callable, default="join"
+            Aggregation function for duplicate row-column
+            combinations. It is truly applied only to groups holding
+            more than one sample: a single-sample group keeps the
+            sample unchanged and a group holding no value yields a
+            missing value, so the function must return the sample
+            itself for a single sample and a missing value for a
+            group holding no value. Pandas built-in aggregation functions
+            or function names can be used as long as they satisfy
+            the constraint. ``"join"`` is a special one joining the
+            duplicate values with a space, skipping the missing ones;
+            a group holding no value joins to a missing value.
+        fill_value : Any or None, default=None
+            Value marking the cells without a usable value: the
+            row-column combinations absent from the data, the samples
+            holding no value, and the duplicate groups aggregating to
+            a missing value. ``None`` keeps the missing value instead
+            of filling them.
+        sort : bool, default=True
+            Whether to sort the row index and the column groups.
+
+        Returns
+        -------
+        wide : pandas.DataFrame
+            Wide-form table holding one row per ``index`` value and
+            one column group per value of the other key.
+
+        Raises
+        ------
+        KeyError
+            If ``index`` is not ``"did"`` or ``"cid"``, or if a value
+            column cannot be computed for some dialect.
+
+        Examples
+        --------
+        >>> import pandas
+        >>> from sincomp._internal.dataset import Dataset
+        >>> # samples of 火 (0024), 把 (0028) and 数 (0107) taken
+        >>> # from the test-suite mock data
+        >>> dataset = Dataset(pandas.DataFrame([
+        ...     ("08533", "0024", "火", "x", "533"),
+        ...     ("08533", "0028", "把", "p", "533"),
+        ...     ("23C57", "0024", "火", "ɦ", "31"),
+        ...     ("23C57", "0028", "把", "ɓ", "31"),
+        ...     ("23C57", "0028", "把", "ɓ", "31"),
+        ...     ("23C57", "0107", "数", "θ", "24"),
+        ... ], columns=["did", "cid", "character", "initial", "tone"]))
+        >>> dataset.to_wide(index="did", values=["initial", "tone"])
+        cid      0024         0028           0107
+              initial tone initial   tone initial tone
+        did
+        08533       x  533       p    533     NaN  NaN
+        23C57       ɦ   31     ɓ ɓ  31 31       θ   24
+        """
+
+        if index not in ("did", "cid"):
+            raise KeyError(index)
+
+        columns = "cid" if index == "did" else "did"
+        dialect_ids = list(self.dialect_ids)
+        if sort:
+            dialect_ids.sort()
+
+        if values is None:
+            # the default pivots every view column except the identity
+            # keys did and cid, enumerated from the first dialect
+            if dialect_ids:
+                values = [
+                    name for name in self.get_data(dialect_ids[0])
+                    if name not in ("did", "cid")
+                ]
+
+            else:
+                values = []
+
+        else:
+            values = [values] if isinstance(values, str) else list(values)
+
+        # absent combinations keep the missing value unless the caller
+        # fills them; the string columns of the output infer the str
+        # dtype of pandas, whose missing value is NaN
+        if fill_value is None:
+            fill_value = numpy.nan
+
+        # the column groups of every dialect share the cid column, so
+        # its values are encoded into global integer codes first, while
+        # the did values need no encoding for they are constant per
+        # dialect
+        keys = [
+            self._get_view(did, "cid").to_numpy(dtype=object)
+            for did in dialect_ids
+        ]
+        if keys:
+            codes, cids = pandas.factorize(numpy.concatenate(keys))
+        else:
+            codes = numpy.array([], dtype=numpy.int64)
+            cids = numpy.array([], dtype=object)
+
+        if sort:
+            order = numpy.argsort(cids, kind="stable")
+            cids = cids[order]
+            ranks = numpy.empty(order.shape, dtype=numpy.int64)
+            ranks[order] = numpy.arange(order.size)
+            # missing keys are encoded as -1 and keep the sentinel
+            valid = codes >= 0
+            codes = numpy.where(valid, ranks[numpy.maximum(codes, 0)], -1)
+
+        # the wide table holds one column per cid and value combination,
+        # so each dialect fills a contiguous block of columns (when the
+        # index is did) or rows (when the index is cid); the cells
+        # absent from the data or without a usable value keep the fill
+        # value
+        n_values = len(values)
+        offsets = numpy.arange(n_values)
+        if index == "did":
+            mat = numpy.full(
+                (len(dialect_ids), len(cids) * n_values),
+                fill_value,
+                dtype=object,
+            )
+        else:
+            mat = numpy.full(
+                (len(cids), len(dialect_ids) * n_values),
+                fill_value,
+                dtype=object,
+            )
+
+        # the rare duplicate cid values of each dialect are collapsed
+        # with aggfunc, then the unique cells are placed at once
+        start = 0
+        cid_index = None
+        for j, did in enumerate(dialect_ids):
+            stop = start + keys[j].size
+            key_codes = codes[start:stop]
+            # a missing cid is encoded as -1 by the factorize above,
+            # and such a sample cannot be aligned to any column; its
+            # negative code would wrap around to the last column block
+            # by the negative indexing below, so it is excluded from
+            # the placement. The raw data loading already drops these
+            # samples, the check here is only a safeguard
+            keep = key_codes >= 0
+            start = stop
+
+            if not keep.any():
+                continue
+
+            view = self._get_view(did, ["cid", *values])
+            dup = view["cid"].duplicated(keep=False).to_numpy() & keep
+            if dup.any():
+                if aggfunc == "join":
+                    # join the duplicate values with a space, skipping
+                    # the missing ones; a group holding no value joins
+                    # to a missing value rather than an empty string
+                    def aggregator(sample):
+                        sample = sample.dropna()
+                        if sample.empty:
+                            return pandas.NA
+
+                        return " ".join(sample.astype(str))
+
+                else:
+                    aggregator = aggfunc
+
+                if cid_index is None:
+                    cid_index = pandas.Index(cids)
+
+                view = pandas.concat(
+                    [
+                        view.loc[~dup],
+                        view.loc[dup].groupby(
+                            "cid", sort=False, as_index=False
+                        )[values].agg(aggregator),
+                    ],
+                    ignore_index=True,
+                )
+                key_codes = cid_index.get_indexer(
+                    view["cid"].to_numpy(dtype=object)
+                )
+                keep = key_codes >= 0
+
+            if not keep.all():
+                view = view.loc[keep]
+                key_codes = key_codes[keep]
+
+            sample = view[values].to_numpy(dtype=object)
+            # a duplicate group holding no value aggregates to a
+            # missing value, and a sample holding a missing value is
+            # placed as it is; such cells are skipped so they keep the
+            # fill value the matrix is initialized with, like the
+            # combinations absent from the data. The view columns are
+            # cached objects of the dataset, so the sample array may
+            # share their storage and must not be overwritten
+            valid = ~pandas.isna(sample)
+            cells = key_codes[:, None] * n_values + offsets
+            if not valid.all():
+                if index == "did":
+                    mat[j, cells[valid]] = sample[valid]
+
+                else:
+                    rows, cols = numpy.broadcast_arrays(
+                        key_codes[:, None],
+                        (offsets + j * n_values)[None, :],
+                    )
+                    mat[rows[valid], cols[valid]] = sample[valid]
+
+            elif index == "did":
+                mat[j, cells] = sample
+
+            else:
+                mat[key_codes[:, None], j * n_values + offsets] = sample
+
+        row_index = pandas.Index(
+            dialect_ids if index == "did" else cids, name=index
+        )
+        col_keys = cids if index == "did" else dialect_ids
+        if n_values == 1:
+            col_index = pandas.Index(col_keys, name=columns)
+
+        else:
+            col_index = pandas.MultiIndex.from_product(
+                (col_keys, values), names=[columns, None]
+            )
+
+        return pandas.DataFrame(mat, index=row_index, columns=col_index)
 
     def __len__(self) -> int:
         """

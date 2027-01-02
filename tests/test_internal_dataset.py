@@ -21,7 +21,8 @@ import urllib
 from sincomp._internal import dataset
 
 from common import (
-    gen_long, make_long, mock_cache_dir, mock_dataset_dir, patch, unpatch
+    gen_long, make_long, make_wide, mock_cache_dir, mock_dataset_dir,
+    patch, unpatch
 )
 
 
@@ -419,6 +420,149 @@ class TestDataset(PatchedTestCase):
         shared("tone", "5")
         # the final column is joined from the interned segments
         shared("final", "i")
+
+    def test_to_wide_matches_make_wide(self):
+        # the wide table of all dialects equals the one pivoted from
+        # the long-form samples by make_wide
+        expected = make_wide()
+        wide = self.dataset.to_wide(
+            index="cid",
+            values=[
+                "initial", "medial", "nucleus", "coda", "tone", "final",
+                "pronunciation",
+            ],
+            fill_value="",
+        )
+
+        self.assertListEqual(wide.index.tolist(), expected.index.tolist())
+        self.assertListEqual(
+            wide.columns.tolist(), expected.columns.tolist()
+        )
+        self.assertTrue((wide.to_numpy() == expected.to_numpy()).all())
+
+    def test_to_wide_default_values(self):
+        # the default pivots every view column except did and cid
+        wide = self.dataset.to_wide(index="cid", fill_value="")
+
+        self.assertEqual(
+            list(wide["08533"].columns),
+            [
+                "character", "initial", "medial", "nucleus", "coda",
+                "tone", "final", "pronunciation",
+            ],
+        )
+        self.assertEqual(wide.loc["0024", ("08533", "character")], "火")
+
+    def test_to_wide_joins_duplicate_values(self):
+        # the character 把 (0028) has two samples in 23C57, the wide
+        # table joins their values with a space
+        wide = self.dataset.to_wide(index="cid", fill_value="")
+
+        self.assertEqual(wide.loc["0028", ("23C57", "initial")], "ɓ ɓ")
+        self.assertEqual(wide.loc["0028", ("23C57", "medial")], "∅ u")
+        self.assertEqual(wide.loc["0028", ("23C57", "tone")], "31 31")
+        # the single sample of 08533 keeps its own value
+        self.assertEqual(wide.loc["0028", ("08533", "initial")], "p")
+
+    def test_to_wide_joins_missing_values(self):
+        # a duplicate group holding no value joins to a missing value
+        # rather than an empty string: the two samples of 重 (0981) in
+        # 23C57 lose their tone values
+        data = make_long()[["did", "cid", "initial", "tone"]]
+        data.loc[data.index[-2:], "tone"] = None
+        wide = dataset.Dataset(data).to_wide(index="cid")
+
+        self.assertTrue(pandas.isna(wide.loc["0981", ("23C57", "tone")]))
+        # the values of the other columns still join
+        self.assertEqual(wide.loc["0981", ("23C57", "initial")], "ɗ ɗ")
+
+    def test_to_wide_custom_aggfunc(self):
+        # duplicate cells are collapsed by the given aggregation
+        # function, e.g. 把 (0028) keeps the values of its first
+        # sample in 23C57
+        wide = self.dataset.to_wide(index="cid", aggfunc="first")
+
+        self.assertEqual(wide.loc["0028", ("23C57", "initial")], "ɓ")
+        self.assertEqual(wide.loc["0028", ("23C57", "medial")], "∅")
+        self.assertEqual(wide.loc["0028", ("23C57", "tone")], "31")
+
+    def test_to_wide_transposed_layout(self):
+        # index="did" swaps the roles of the dialects and the characters
+        wide = self.dataset.to_wide(index="did", fill_value="")
+
+        self.assertEqual(wide.loc["08533", ("0024", "initial")], "x")
+        self.assertEqual(wide.loc["23C57", ("0028", "initial")], "ɓ ɓ")
+        self.assertEqual(wide.loc["23C57", ("0028", "tone")], "31 31")
+        # 数 (0107) is not recorded by 08533
+        self.assertEqual(wide.loc["08533", ("0107", "initial")], "")
+
+    def test_to_wide_fill_value(self):
+        # combinations absent from the data hold the fill value, e.g.
+        # 数 (0107) is only recorded by 23C57
+        # the default fill value is the missing value
+        wide = self.dataset.to_wide(index="cid", values=["initial"])
+        self.assertTrue(pandas.isna(wide.loc["0107", "08533"]))
+
+        wide = self.dataset.to_wide(
+            index="cid", values=["initial"], fill_value=""
+        )
+        self.assertEqual(wide.loc["0107", "08533"], "")
+
+    def test_to_wide_sorts_rows_and_columns(self):
+        dids = self.dataset.dialect_ids
+
+        # the rows and the column groups are sorted by default
+        wide = self.dataset.to_wide(index="cid")
+        self.assertEqual(list(wide.index), sorted(wide.index))
+        self.assertEqual(list(wide.columns.levels[0]), sorted(dids))
+
+        # with sort=False both keep the order of appearance
+        wide = self.dataset.to_wide(index="cid", sort=False)
+        self.assertEqual(
+            list(wide.index),
+            self.dataset.data["cid"].drop_duplicates().tolist(),
+        )
+        self.assertEqual(list(wide.columns.levels[0]), dids)
+
+    def test_to_wide_single_value_keeps_flat_columns(self):
+        # a single value column yields a flat column index holding the
+        # dialects instead of a MultiIndex
+        wide = self.dataset.to_wide(index="cid", values="tone", sort=False)
+
+        self.assertNotIsInstance(wide.columns, pandas.MultiIndex)
+        self.assertEqual(wide.columns.name, "did")
+        self.assertListEqual(wide.columns.tolist(), ["08533", "23C57"])
+        self.assertEqual(wide.loc["0024", "08533"], "533")
+        self.assertEqual(wide.loc["0028", "23C57"], "31 31")
+
+    def test_to_wide_rejects_unknown_index(self):
+        with self.assertRaises(KeyError):
+            self.dataset.to_wide(index="character")
+
+    def test_to_wide_drops_missing_keys(self):
+        # samples without a cid are dropped when the raw data is
+        # loaded, so they hold no cell
+        data = make_long()[["did", "cid", "initial"]]
+        data.loc[data.index[0], "cid"] = None
+        wide = dataset.Dataset(data).to_wide(
+            index="did", values=["initial"], sort=False
+        )
+
+        self.assertListEqual(
+            wide.columns.tolist(),
+            data["cid"].dropna().drop_duplicates().tolist(),
+        )
+        # the dropped sample of 08533 leaves its cell missing while
+        # the sample of 23C57 fills the column
+        self.assertTrue(pandas.isna(wide.loc["08533", "0024"]))
+        self.assertEqual(wide.loc["23C57", "0024"], "ɦ")
+
+    def test_to_wide_empty_dataset(self):
+        wide = dataset.Dataset().to_wide()
+
+        self.assertEqual(wide.shape, (0, 0))
+        self.assertEqual(wide.index.name, "did")
+        self.assertEqual(list(wide.columns.names), ["cid", None])
 
     def test_get_data(self):
         # basic fields are in canonical order before dataset-specific
