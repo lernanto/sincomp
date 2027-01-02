@@ -71,9 +71,9 @@ wide_by_dialect = long_to_wide(
 
 ## Multiple readings and missing values
 
-The default `aggfunc="first"` keeps the first value when more than one
-record maps to the same output cell. To preserve multiple readings,
-aggregate the non-missing values into a whitespace-separated string:
+A dialect-character pair may have multiple samples, and the default
+`aggfunc="join"` aggregates the non-missing values of the records
+mapping to the same output cell into a whitespace-separated string:
 
 ```python
 wide = long_to_wide(
@@ -81,7 +81,6 @@ wide = long_to_wide(
     index="cid",
     columns="did",
     values=["initial", "medial", "nucleus", "coda", "tone"],
-    aggfunc=lambda values: " ".join(values.dropna()),
     fill_value="",
 )
 ```
@@ -89,18 +88,28 @@ wide = long_to_wide(
 The output can then be consumed by estimators that tokenize whitespace-
 separated feature values. Use an empty string for missing cells when the
 next step expects string input. `long_to_wide()` also accepts the keyword
-arguments of `pandas.DataFrame.pivot_table()`, including `fill_value`.
+arguments of `pandas.DataFrame.pivot_table()`, including `fill_value`
+(`dropna` is fixed to `False` so the column groups holding no value are
+kept for `fill_value` to reach).
 
 ## Parameters
 
 - `data`: a long-form DataFrame holding the `index`, `columns` and
-  `values` columns.
+  `values` columns; records holding no `index` or `columns` value cannot
+  be aligned and are dropped.
 - `index`: column in the input that becomes the output row index.
 - `columns`: column whose values define output column groups.
-- `values`: input columns to pivot; `None` retains all value columns.
+- `values`: input column or columns to pivot, a single column name
+  being accepted; `None` retains all value columns.
 - `aggfunc`: aggregation for duplicate row/column combinations; defaults
-  to `"first"`.
-- `**kwargs`: passed to `pandas.DataFrame.pivot_table()`.
+  to `"join"`, which joins the non-missing values with a single space.
+  Custom functions must keep the sample of a single-sample group and
+  yield a missing value for a group holding no value.
+- `sort`: whether to sort the row index and the column groups; defaults
+  to `True`.
+- `**kwargs`: passed to `pandas.DataFrame.pivot_table()`; `dropna` is
+  fixed to `False` so that the missing cells are filled instead of
+  dropping the column groups holding no value.
 
 See the [`sincomp.preprocessing` API](../src/sincomp/preprocessing.py)
 and the [datasets chapter](datasets.md) for table conventions.
