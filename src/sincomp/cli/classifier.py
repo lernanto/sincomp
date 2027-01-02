@@ -141,12 +141,11 @@ def build_wide(data: pandas.DataFrame) -> pandas.DataFrame:
         index="did",
         columns="cid",
         values=FEATURES,
-        aggfunc=lambda values: " ".join(values.dropna()),
+        aggfunc="join",
+        fill_value="",
     )
     wide.columns = [f"{c}_{f}" for c, f in wide.columns.to_flat_index()]
-    # a character not recorded by a dialect holds an empty phone and
-    # contributes no pronunciation similarities
-    return wide.fillna("")
+    return wide
 
 
 def resample_data(
@@ -273,15 +272,8 @@ def train_rule(
     indices = []
     for name, annotation in annotations.groupby("dataset", sort=False):
         dataset = datasets.get(name)
-        selected = dataset.select(annotation["did"])
-        data = selected[["did", "cid", *feature_names]]
-
-        transformed = long_to_wide(
-            data,
-            index="cid",
-            columns="did",
-            values=feature_names,
-            aggfunc=lambda values: " ".join(values.dropna()),
+        transformed = dataset.select(annotation["did"]).to_wide(
+            index="cid", values=feature_names, aggfunc="join"
         )
         compliances.append(
             DialectCompliance(rules).fit_transform(transformed)
@@ -302,7 +294,7 @@ def train_rule(
                 index="cid",
                 columns="did",
                 values=feature_names,
-                aggfunc=lambda values: " ".join(values.dropna()),
+                aggfunc="join",
             )
             compliances.append(
                 DialectCompliance(rules).fit_transform(transformed)
@@ -705,15 +697,8 @@ def predict_rule(
     feature_names = rules["feature"].unique().tolist()
     compliances = []
     for name, items in annotations.groupby("dataset", sort=False):
-        selected = datasets.get(name).select(items["did"])
-        data = selected[["did", "cid", *feature_names]]
-
-        transformed = long_to_wide(
-            data,
-            index="cid",
-            columns="did",
-            values=feature_names,
-            aggfunc=lambda values: " ".join(values.dropna()),
+        transformed = datasets.get(name).select(items["did"]).to_wide(
+            index="cid", values=feature_names, aggfunc="join"
         )
         compliances.append(
             DialectCompliance(rules)

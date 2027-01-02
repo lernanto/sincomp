@@ -8,7 +8,6 @@ import sklearn.preprocessing
 
 from .. import datasets
 from ..feature_extraction import DialectCompliance
-from ..preprocessing import long_to_wide
 from .utils import load_rules
 
 logger = logging.getLogger(__name__)
@@ -48,17 +47,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     encoder = sklearn.preprocessing.LabelEncoder()
     rules["feature_id"] = encoder.fit_transform(rules["feature"])
 
-    # only the pivoted columns are accessed, so the raw data of a lazy
-    # dataset is loaded and its view columns joined for them alone
     features = encoder.classes_.tolist()
-    data = dataset[["did", "cid", *features]]
-    data = long_to_wide(
-        data,
-        index="cid",
-        columns="did",
-        values=encoder.classes_,
-        aggfunc=lambda values: " ".join(values.dropna()),
-    )
+    # the wide table is pivoted from the per-dialect views directly, so
+    # the raw data of a lazy dataset is loaded and its view columns
+    # joined for the pivoted ones alone
+    data = dataset.to_wide(index="cid", values=features, aggfunc="join")
 
     result = DialectCompliance(
         rules, norm=args.norm if args.norm > 0 else None

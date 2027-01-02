@@ -422,7 +422,8 @@ class TestDialectDistancesCli(unittest.TestCase):
         for column in source.columns:
             for value in source[column].dropna():
                 # the empty string is a CPython singleton shared by the
-                # pivot fills, exclude it from the sharing check
+                # matrix initialization of build_wide, exclude it from
+                # the sharing check
                 if value == "":
                     continue
                 cells += 1
