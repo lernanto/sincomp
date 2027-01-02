@@ -230,7 +230,7 @@ def conditional_entropy(
     ...     index="cid",
     ...     columns="did",
     ...     values=pairs,
-    ...     aggfunc=lambda values: " ".join(values.dropna()),
+    ...     aggfunc="join",
     ...     fill_value="",
     ... )
     >>> dest = long_to_wide(
@@ -238,7 +238,7 @@ def conditional_entropy(
     ...     index="cid",
     ...     columns="did",
     ...     values=features,
-    ...     aggfunc=lambda values: " ".join(values.dropna()),
+    ...     aggfunc="join",
     ...     fill_value="",
     ... )
     >>> entropies = conditional_entropy(source, dest)

@@ -21,6 +21,7 @@ from io import StringIO
 from unittest import mock
 
 import joblib
+import numpy
 import pandas
 import sklearn.compose
 import sklearn.impute
@@ -29,6 +30,55 @@ import sklearn.pipeline
 
 from sincomp.cli import classifier as classifier_cli
 from sincomp.feature_extraction import DialectVectorizer
+
+
+def _selected_mock(
+    data: pandas.DataFrame, dids
+) -> mock.MagicMock:
+    """Build the selected-dialect mock of one stub dataset.
+
+    The mock supports the column access and the ``to_wide`` pivot of
+    :class:`~sincomp.dataset.Dataset`, both restricted to the selected
+    dialects. The pivot is implemented with plain pandas only, so the
+    test does not depend on the correctness of the pivoting code under
+    test.
+    """
+
+    filtered = data[data["did"].isin(list(dids))]
+    selected = mock.MagicMock()
+    selected.__getitem__.side_effect = lambda key: filtered[key]
+
+    def to_wide(index, values, aggfunc):
+        # the "join" aggregation of the library joins the non-missing
+        # values of one group with a space, a group holding no value
+        # joining to a missing value
+        if aggfunc == "join":
+
+            def join(series):
+                return (
+                    " ".join(series.dropna().astype(str))
+                    if series.notna().any() else numpy.nan
+                )
+
+            aggfunc = join
+
+        wide = filtered.pivot_table(
+            values=list(values),
+            index=index,
+            columns="did",
+            aggfunc=aggfunc,
+            # keep the column groups holding no value like the real
+            # to_wide does
+            dropna=False,
+        )
+        if isinstance(wide.columns, pandas.MultiIndex):
+            # place the dialect groups above the feature names
+            wide = wide.swaplevel(axis=1)
+
+        return wide
+
+    selected.to_wide = to_wide
+    return selected
 
 
 def _build_classifier_data() -> pandas.DataFrame:
@@ -113,11 +163,7 @@ def _make_stub_dataset() -> mock.Mock:
     dataset = mock.Mock()
 
     def select(dids):
-        selected = mock.MagicMock()
-        selected.__getitem__.side_effect = (
-            lambda key: data[data["did"].isin(list(dids))][key]
-        )
-        return selected
+        return _selected_mock(data, dids)
 
     dataset.select.side_effect = select
     return dataset
@@ -165,11 +211,7 @@ def _make_vector_stub_dataset() -> mock.Mock:
     dataset = mock.Mock()
 
     def select(dids):
-        selected = mock.MagicMock()
-        selected.__getitem__.side_effect = (
-            lambda key: data[data["did"].isin(list(dids))][key]
-        )
-        return selected
+        return _selected_mock(data, dids)
 
     dataset.select.side_effect = select
     return dataset
@@ -207,11 +249,7 @@ def _make_multiclass_vector_dataset() -> mock.Mock:
     dataset = mock.Mock()
 
     def select(dids):
-        selected = mock.MagicMock()
-        selected.__getitem__.side_effect = (
-            lambda key: data[data["did"].isin(list(dids))][key]
-        )
-        return selected
+        return _selected_mock(data, dids)
 
     dataset.select.side_effect = select
     return dataset

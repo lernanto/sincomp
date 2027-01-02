@@ -1239,14 +1239,14 @@ def cluster(
 
     # Convert the long-form data to a wide character-by-dialect table
     # with one "<dialect>_<feature>" column per dialect and segment,
-    # joining the phones of each character in each dialect.
-    valid = data.dropna(subset=["did", "cid"])
+    # joining the phones of each character in each dialect; the records
+    # without a dialect or character ID are dropped by the pivot
     wide = long_to_wide(
-        valid,
+        data,
         index="cid",
         columns="did",
         values=list(features),
-        aggfunc=lambda values: " ".join(values.dropna()),
+        aggfunc="join",
         fill_value=""
     )
     wide.columns = [

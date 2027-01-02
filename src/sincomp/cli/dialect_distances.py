@@ -16,66 +16,202 @@ import pandas
 
 from .. import datasets
 from .._internal.auxiliary import intern
+from .._internal.dataset import Dataset
 from ..metrics import conditional_entropy
-from ..preprocessing import long_to_wide
+from ..preprocessing import _join_values
 
 
-def _pivot(
-    data: pandas.DataFrame,
+def build_wide(
+    dataset: Dataset,
     features: Sequence[str],
-    characters: Sequence[str],
-    dialects: Sequence[str],
-) -> pandas.DataFrame:
-    """Pivot the feature values of every dialect into a wide table.
+    min_coverage: float,
+) -> tuple[pandas.DataFrame, pandas.DataFrame]:
+    """Pivot the pair features and the raw features of every dialect.
 
-    The table holds one row per character and one column group per
-    dialect, with one column per feature of the dialect.
+    The per-dialect views are pivoted into two wide tables by
+    vectorized placement, without materializing the long-form table of
+    all dialects: one holds the crossed pair features of the source
+    dialects and one the raw features of the destination dialects,
+    both with one row per character in order of appearance and one
+    column group per dialect. Characters recorded by fewer than
+    ``min_coverage`` dialects are dropped, and so are the dialects
+    recording none of the kept characters.
+
+    Parameters
+    ----------
+    dataset : Dataset
+        The dataset whose per-dialect views provide the features, as
+        returned by :func:`sincomp.datasets.get`.
+    features : sequence of str
+        The raw feature columns to pivot and to cross pairwise.
+    min_coverage : float
+        Minimum coverage of the dialects required to keep a character:
+        a value in (0, 1] is the required fraction of the dialects, a
+        larger value the required number, and a non-positive value
+        keeps every character.
+
+    Returns
+    -------
+    source, target : pandas.DataFrame
+        The crossed pair features and the raw features of every
+        dialect, holding no missing value.
     """
 
-    # collapse the dialect-character pairs with several samples so the
-    # pivot can take the fast built-in aggregation: the rare duplicated
-    # pairs join their values with a space, the other rows keep the
-    # original strings and share them with the source table; the table
-    # is copied only when such duplicates exist
-    dup = data.duplicated(subset=["cid", "did"], keep=False)
-    if dup.any():
-        data = pandas.concat(
-            [
-                data.loc[~dup],
-                data.loc[dup]
-                .groupby(["cid", "did"], sort=False, as_index=False)[
-                    list(features)
-                ]
-                .agg(lambda values: " ".join(values.dropna().astype(str))),
-            ],
-            ignore_index=True,
+    dialect_ids = list(dataset.dialect_ids)
+    pair_names = [
+        f"{first}_{second}"
+        for first, second in itertools.combinations(features, 2)
+    ]
+
+    # count the dialects recording each character for the coverage
+    # filter; the views are cached by the dataset, so this pass is
+    # cheap and repeated below for the placement
+    counts = []
+    dialect_count = 0
+    for did in dialect_ids:
+        view = dataset._get_view(did, ["cid", *features])
+        if len(view):
+            dialect_count += 1
+            # one dialect counts once for a character whatever the
+            # number of its samples
+            counts.append(
+                pandas.Series(
+                    1, index=view["cid"].drop_duplicates().to_numpy()
+                )
+            )
+
+    if not counts:
+        raise ValueError(
+            f"Dataset {dataset.name!r} contains no dialect records."
         )
-    wide = long_to_wide(
-        data,
-        index="cid",
-        columns="did",
-        values=list(features),
-        aggfunc="first",
-        # fill the missing combinations during construction and keep
-        # the columns whose values are all missing, so the table never
-        # holds NaN and never needs a filling copy
-        fill_value="",
-        dropna=False,
+
+    all_cids = pandas.concat(counts)
+    kept = all_cids.groupby(level=0).sum()
+    if min_coverage > 0:
+        if min_coverage <= 1:
+            kept = kept / dialect_count
+        kept = kept[kept >= min_coverage]
+
+    if kept.empty:
+        raise ValueError(
+            f"No characters in dataset {dataset.name!r} meet the "
+            "minimum coverage."
+        )
+
+    # the characters in the order of their first appearance across the
+    # dialects map the character IDs of every dialect to the matrix
+    # rows, dropping the characters filtered out by the coverage
+    kept = kept.reindex(all_cids.index.drop_duplicates()).dropna()
+    characters = pandas.Index(kept.index, name="cid")
+    codes = []
+    dialects = []
+    for did in dialect_ids:
+        view = dataset._get_view(did, ["cid", *features])
+        code = characters.get_indexer(view["cid"].to_numpy(dtype=object))
+        if (code >= 0).any():
+            codes.append(code)
+            dialects.append(did)
+
+    n_features = len(features)
+    n_pairs = len(pair_names)
+    target = numpy.full(
+        (len(characters), len(dialects) * n_features), "", dtype=object
     )
-    columns = pandas.MultiIndex.from_product(
-        (list(dialects), list(features)),
-        names=wide.columns.names,
+    source = numpy.full(
+        (len(characters), len(dialects) * n_pairs), "", dtype=object
     )
-    characters_index = pandas.Index(list(characters), name=wide.index.name)
-    # the pivot already holds the characters and the dialect-feature
-    # columns in appearance order; a reindex would copy the whole
-    # table, which dominates the memory at thousands of dialects, so
-    # only reindex when the pivot dropped rows or columns
-    if not wide.index.equals(characters_index):
-        wide = wide.reindex(index=list(characters), fill_value="")
-    if not wide.columns.equals(columns):
-        wide = wide.reindex(columns=columns, fill_value="")
-    return wide
+    feature_columns = numpy.arange(n_features)
+    # the pair values are fresh strings sharing few distinct values,
+    # so they are interned through one cache shared by all the pairs
+    pair_cache = {}
+
+    for j, did in enumerate(dialects):
+        view = dataset._get_view(did, ["cid", *features])
+        code = codes[j]
+        dup = view["cid"].duplicated(keep=False).to_numpy()
+
+        # the crossed pair values of every sample, interned through one
+        # cache shared by all the pairs; the pairs are collapsed after
+        # the samples, so the readings of one character join with
+        # spaces, a group holding no pair joining to an empty cell
+        pairs = pandas.DataFrame({"cid": view["cid"].to_numpy(dtype=object)})
+        for k, (first, second) in enumerate(
+            itertools.combinations(features, 2)
+        ):
+            observed = (
+                view[first].notna() & view[second].notna()
+            ).to_numpy()
+            values = pandas.Series(numpy.nan, index=view.index, dtype=object)
+            values.loc[observed] = (
+                view.loc[observed, first].astype(str).to_numpy(dtype=object)
+                + "_"
+                + view.loc[observed, second].astype(str).to_numpy(dtype=object)
+            )
+            pairs[pair_names[k]] = intern(
+                values.to_numpy(dtype=object), pair_cache
+            )
+
+        # the rare duplicated character IDs of the dialect are
+        # collapsed with the same space join as long_to_wide, for the
+        # pair features of the source and the raw features of the
+        # destination dialects alike
+        if dup.any():
+            pairs = pandas.concat(
+                [
+                    pairs.loc[~dup],
+                    pairs.loc[dup]
+                    .groupby("cid", sort=False, as_index=False)[pair_names]
+                    .agg(_join_values),
+                ],
+                ignore_index=True,
+            )
+            view = pandas.concat(
+                [
+                    view.loc[~dup],
+                    view.loc[dup]
+                    .groupby("cid", sort=False, as_index=False)[features]
+                    .agg(_join_values)
+                    .fillna(""),
+                ],
+                ignore_index=True,
+            )
+            code = characters.get_indexer(
+                pairs["cid"].to_numpy(dtype=object)
+            )
+
+        # the pair values of the source dialects; missing pairs keep
+        # the empty strings the matrix is initialized with
+        for k, pair_name in enumerate(pair_names):
+            values = pairs[pair_name].to_numpy(dtype=object)
+            valid = (code >= 0) & ~pandas.isna(values)
+            source[code[valid], j * n_pairs + k] = values[valid]
+
+        # the raw features of the destination dialects, keeping the
+        # interned strings of the view columns; the missing ones keep
+        # the empty strings the matrix is initialized with
+        values = view[features].to_numpy(dtype=object)
+        rows, columns = numpy.broadcast_arrays(
+            code[:, None], feature_columns + j * n_features
+        )
+        valid = (rows >= 0) & ~pandas.isna(values)
+        target[rows[valid], columns[valid]] = values[valid]
+
+    return (
+        pandas.DataFrame(
+            source,
+            index=characters,
+            columns=pandas.MultiIndex.from_product(
+                (dialects, pair_names), names=["did", None]
+            ),
+        ),
+        pandas.DataFrame(
+            target,
+            index=characters,
+            columns=pandas.MultiIndex.from_product(
+                (dialects, features), names=["did", None]
+            ),
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -151,54 +287,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit(f"unknown dataset: {value}")
 
         name = dataset.name
-        data = dataset[["cid", "did", *args.features]]
-        if data["did"].nunique() == 0:
-            raise ValueError(f"Dataset {name!r} contains no dialect records.")
-
-        # keep the characters recorded by enough of the dialects: a
-        # minimum coverage in (0, 1] is the required fraction of the
-        # dialects, a larger value the required number of dialects,
-        # and a non-positive value keeps every character
-        if args.min_coverage > 0:
-            counts = data.groupby("cid")["did"].transform("nunique")
-            if args.min_coverage <= 1:
-                dialect_count = data["did"].nunique()
-                counts = counts / dialect_count
-            data = data.loc[counts >= args.min_coverage]
-        if data.empty:
-            raise ValueError(
-                f"No characters in dataset {name!r} meet the minimum coverage."
-            )
-
-        characters = data["cid"].drop_duplicates()
-        dialects = data["did"].drop_duplicates()
-
-        # cross the raw features pairwise; the pair values are fresh
-        # strings sharing few distinct values, so they are interned
-        # through one cache shared by all the pair features
-        pair_names = []
-        pair_cache = {}
-        for first, second in itertools.combinations(args.features, 2):
-            pair_name = f"{first}_{second}"
-            observed = data[first].notna() & data[second].notna()
-            values = pandas.Series(numpy.nan, index=data.index, dtype=object)
-            values.loc[observed] = (
-                data.loc[observed, first].astype(str)
-                + "_"
-                + data.loc[observed, second].astype(str)
-            )
-            data[pair_name] = intern(
-                values.to_numpy(dtype=object), pair_cache
-            )
-            pair_names.append(pair_name)
 
         # the crossed features of the source dialects predict the raw
         # features of the destination dialects
-        source = _pivot(data, pair_names, characters, dialects)
-        # release the pair columns before building the target pivot
-        data.drop(columns=pair_names, inplace=True)
-        target = _pivot(data, args.features, characters, dialects)
-        del data
+        source, target = build_wide(
+            dataset, list(args.features), args.min_coverage
+        )
 
         if len(args.dataset) > 1:
             output = os.path.join(
