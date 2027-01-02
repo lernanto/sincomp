@@ -70,7 +70,7 @@ source = long_to_wide(
     index="cid",
     columns="did",
     values=pairs,
-    aggfunc=lambda values: " ".join(values.dropna()),
+    aggfunc="join",
     fill_value="",
 )
 dest = long_to_wide(
@@ -78,7 +78,7 @@ dest = long_to_wide(
     index="cid",
     columns="did",
     values=features,
-    aggfunc=lambda values: " ".join(values.dropna()),
+    aggfunc="join",
     fill_value="",
 )
 

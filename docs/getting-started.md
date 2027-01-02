@@ -47,7 +47,7 @@ source = sincomp.preprocessing.long_to_wide(
     index="cid",
     columns="did",
     values=pairs,
-    aggfunc=lambda values: " ".join(values.dropna()),
+    aggfunc="join",
     fill_value="",
 )
 target = sincomp.preprocessing.long_to_wide(
@@ -55,7 +55,7 @@ target = sincomp.preprocessing.long_to_wide(
     index="cid",
     columns="did",
     values=features,
-    aggfunc=lambda values: " ".join(values.dropna()),
+    aggfunc="join",
     fill_value="",
 )
 
