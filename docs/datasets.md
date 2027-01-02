@@ -81,8 +81,33 @@ without IDs is described in [Alignment](alignment.md).
 
 Scikit-learn compatible transformers and estimators use a wide-form table as input.
 Wide-form tables place one entity per row and spread dialect or feature values
-across columns. Use [Preprocessing](preprocessing.md) to convert a long-form
-table to the required wide-form format.
+across columns. `Dataset.to_wide()` pivots the pronunciation data of all dialects
+into a wide table directly from the per-dialect views, without materializing the
+long-form table of all dialects:
+
+```python
+dataset.to_wide(index="cid",
+                values=["initial", "medial", "nucleus", "coda", "tone"])
+```
+
+`index` selects the row key, `did` (default) or `cid`; the other key forms
+the column groups, and the value names fill the second column-index level.
+By default (`values=None`) every view column except `did` and `cid` is
+pivoted. Duplicate dialect-character combinations are rare and
+are collapsed with `aggfunc`, which joins their values with a single space
+by default (`"join"`); the function is truly applied only to groups holding
+more than one sample, so it must keep the sample of a single-sample group
+and yield a missing value for a group holding no value. Pandas built-in
+aggregation functions or function names can be used as long as they
+satisfy the constraint.
+Cells without a usable value hold `fill_value`, including the combinations
+absent from the data, the samples holding no value and the groups
+aggregating to a missing value, keeping the missing value by default
+(`fill_value=None`), and `sort=False` keeps
+the order of appearance instead of sorting the rows and column groups.
+Arbitrary long-form tables can be pivoted with
+`sincomp.preprocessing.long_to_wide`, described in
+[Preprocessing](preprocessing.md).
 
 ## Custom datasets
 
